@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+# Pages serves this directory under the repository name.
+rm -rf -- dist
+mkdir -p dist/assets dist/fonts
+cp builder/{index.html,studio.css,banner.css,coral-components.css,model.js,banner.js,controls.js,review.js,studio.js} dist/
+cp builder/assets/manifest.js builder/assets/*.png builder/assets/*.jpg dist/assets/
+cp builder/fonts/SuisseIntl-{Regular,Medium,SemiBold}.otf dist/fonts/
+for script in dist/*.js dist/assets/manifest.js; do
+  node --check "$script"
+done
+touch dist/.nojekyll

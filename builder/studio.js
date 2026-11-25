@@ -1,0 +1,451 @@
+(function(){
+  "use strict";
+  const M=window.PromoModel,{creative,escape:h}=window.PromoView;
+  const {icon,btn,select,field,layoutPanel,copyPanel,showPanel,labPanel,countries,audiences}=window.StudioControls;
+  const $=s=>document.querySelector(s), put=(sel,html)=>{$(sel).innerHTML=html;};
+  let data=M.initialData(),ui=M.initialUI(),revision=0,dirty=false,saving=false,changed=0,storageError="";
+  let metrics=null,frame=0,toastTimer,modalState=null,returnFocus=null;
+  const selected=()=>data.records.find(r=>r.id===ui.id);
+  const selectedLayout=()=>ui.scope==="device"?M.layout(selected(),ui.device):selected().common;
+  const lab=()=>ui.mode==="lab";
+  const number=n=>String(n).padStart(2,"0");
+  const escSel=key=>CSS.escape(String(key));
+  function toast(message){
+    $("#status").textContent=message;$("#status").classList.add("on");clearTimeout(toastTimer);
+    toastTimer=setTimeout(()=>$("#status").classList.remove("on"),3600);
+  }
+  function mark(){dirty=true;changed++;renderHeader();}
+  function sourceLink(id,label){
+    return `<a href="${M.figma(id)}" target="_blank" rel="noreferrer">${h(label)}${icon("external",13)}</a>`;
+  }
+  function renderHeader(){
+    const label=saving?"Сохранение…":dirty?"Есть изменения":revision?"Сохранено локально":"Локальный черновик";
+    put("#appbar",`<div class="topbar"><div class="brand"><span class="app-mark">${icon("layers",24)}</span><strong>Coral Club</strong><i></i><span>Промоблок</span></div>
+      <nav class="mode-switch" aria-label="Режим редактора">${btn("mode","Content Manager",{symbol:"layers",value:"cm",pressed:!lab()})}${btn("mode","Design Lab",{symbol:"lab",value:"lab",pressed:lab()})}</nav>
+      <div class="save-area"><span class="save-status ${dirty?"dirty":""}">${label}</span>${btn("save","Сохранить",{cls:"primary",symbol:"save",disabled:saving})}</div></div>`);
+  }
+  function comparisons(){
+    const options={ref:ui.device==="tablet"?"База Tablet":"Эталон E5",draft:"Черновик",both:"Рядом"};
+    if(ui.device==="mobile"&&ui.labPreset==="A")options.positions="Верх / низ";
+    const r=selected();if(r?.type==="promo"&&r.copy[ui.locale].discount)options.hierarchy="Два порядка";
+    return options;
+  }
+  function renderPreviewTools(){
+    if(!Object.hasOwn(comparisons(),ui.compare))ui.compare="draft";
+    const count=Number(ui.country!=="RU")+Number(ui.audience!=="guest")+Number(ui.date!=="2026-11-25");
+    put("#preview-head",`<div class="panel-head"><div class="head-label"><span class="live-dot"></span><h2>Предпросмотр</h2></div><div class="head-actions"><label class="locale-pick">${icon("globe",15)}${select("ui.locale",Object.fromEntries(Object.keys(M.LANGUAGES).map(k=>[k,k.toUpperCase()])),ui.locale,"Язык предпросмотра")}</label>
+      ${btn("filter",count?String(count):"",{cls:"icon-button",symbol:"tune",title:"Страна, аудитория и дата просмотра"})}
+      ${btn("expand","",{cls:"icon-button",symbol:ui.expanded?"collapse":"expand",title:ui.expanded?"Закрыть большой просмотр":"Развернуть предпросмотр"})}</div></div>`);
+    put("#stage-tools",`<div class="stage-tools"><div class="devices" aria-label="Адаптив">${Object.entries(M.DEVICES).map(([k,d])=>btn("device",`<span>${d.name}</span>`,{symbol:k,value:k,pressed:ui.device===k,title:d.name})).join("")}</div>
+      <label class="width-input">${icon("ruler",15)}<input aria-label="Ширина макета" data-bind="ui.width" type="number" min="320" max="1920" step="1" value="${ui.width}"><span>px</span></label>
+      ${ui.expanded?btn("zoom",ui.actualSize?"Вписать":"1:1",{cls:"outline zoom-btn"}):""}</div>`+
+      (lab()?`<div class="comparison segment">${Object.entries(comparisons()).map(([k,l])=>btn("compare",l,{value:k,pressed:k===ui.compare})).join("")}${btn("safe","Safe zones",{pressed:!!ui.safe})}</div>`:""));
+  }
+  function navigateControls(shown,r){
+    const index=shown.findIndex(item=>item.id===r.id);
+    return `<div class="stepper">${btn("prev","",{cls:"icon-button",symbol:"prev",disabled:shown.length<2,title:"Предыдущий слайд"})}<span class="mono">${number(index+1)} <em>/</em> ${number(shown.length)}</span>${btn("next","",{cls:"icon-button",symbol:"next",disabled:shown.length<2,title:"Следующий слайд"})}</div>`;
+  }
+  function renderDeck(){
+    const list=M.deckRecords(data,ui.subset);
+    const archive=ui.subset==="all" && data.records.some(r=>r.sample==="healthy");
+    const collectionAction=ui.subset!=="all"?btn("all-slides","Рабочие слайды",{cls:"small-link"}):archive?btn("archive-slides","Архив примеров",{cls:"small-link"}):"";
+    put("#playlist",`<div class="panel-head"><div class="head-label"><h2>Слайды карусели</h2><span class="count">${list.length}</span></div><div class="head-actions">${collectionAction}${btn("add","Добавить",{symbol:"plus",cls:"outline",disabled:lab()})}</div></div>
+      <div class="slide-list">${list.map((r,i)=>{
+        const l=M.layout(r,ui.device),key=l.format==="ready"?l["ready_"+ui.locale]:l.photo,a=M.assetFor(data,key,ui.device,l.preset,l.format);
+        const reason=M.reasons(r,ui).length;
+        return `<button data-action="slide" data-value="${h(r.id)}" aria-pressed="${r.id===ui.id}" class="slide-card"><span class="slide-index">${number(i+1)}</span>${a?`<img src="${h(a.src)}" alt="">`:""}<span class="card-info"><b>${h(r.name||"Без названия")}</b><small>${reason?"Вне выборки":h((window.PROMO_ASSETS?.[l.photo]?.label||M.TYPES[r.type]))}</small></span></button>`;
+      }).join("")||`<p class="micro">В наборе пока нет слайдов.</p>`}</div>`);
+  }
+  function renderInspector(){
+    const r=selected(),id=data.records.indexOf(r);
+    const tabs={layout:"Макет",copy:"Контент",show:"Показ"};
+    const header=`<div class="panel-head inspector-head"><div class="head-label">${icon(lab()?"lab":"tune",19)}<h2>${lab()?"Design Lab":"Параметры слайда"}</h2></div><span class="index-tag">${number(id+1)}</span></div>`;
+    if(!r){put("#inspector",header+`<p class="empty-note">Добавьте слайд, чтобы открыть параметры.</p>`);return;}
+    const content=lab()?labPanel(data,r,ui):ui.tab==="layout"?layoutPanel(data,r,ui):ui.tab==="copy"?copyPanel(r,ui):showPanel(r,ui);
+    put("#inspector",header+(lab()?"":`<div class="inspector-tabs" role="group" aria-label="Раздел настроек">${Object.entries(tabs).map(([k,v])=>btn("tab",v,{value:k,pressed:k===ui.tab})).join("")}</div>`)+
+      `<div class="inspector-body">${content}</div>`+(!lab()&&ui.tab==="show"?`<div class="remove-row">${btn("remove","Удалить слайд",{symbol:"trash",cls:"danger-link"})}</div>`:""));
+  }
+  function renderHeights(){
+    const s=data.strategy, m=metrics;
+    put("#heights",`<div class="panel-head"><div class="head-label">${icon("stack",18)}<h2>Высота карусели</h2></div>${btn("pure-test","Тест Pure-C",{symbol:"ruler",cls:"small-link"})}</div>
+      <div class="height-settings"><label class="strategy">${select("data.strategy",{active:"По активному слайду",max:"По максимуму выборки",fixed:"Фиксированная"},s,"Стратегия высоты")}</label>${s==="fixed"?`<label class="fixed-input"><input type="number" aria-label="Фиксированная высота" data-bind="data.fixed" min="220" max="1600" value="${data.fixed[ui.device]}"> px</label>`:""}
+      <div class="metrics">${m?`<span>Слайд <b>${m.natural} px</b></span><span>${m.space<0?"Дефицит":"Резерв"} <b class="${m.space<0?"warn":""}">${Math.abs(m.space)} px</b></span><span>Следующий блок <b>y ${m.next}</b></span>`:`<span>Выборка пуста</span>`}</div></div>`);
+  }
+  function pagination(shown,active){
+    if(shown.length<2)return "";
+    return `<nav class="carousel-pagination" aria-label="Пагинация карусели">${shown.map((r,i)=>`<button type="button" data-action="slide" data-value="${h(r.id)}" ${active===r.id?'aria-current="true"':""} aria-label="Слайд ${i+1} — ${h(r.name)}"><i></i></button>`).join("")}</nav>`;
+  }
+  function variation(view){
+    if(view==="top"||view==="bottom")return {position:view==="top"?"start":"end"};
+    if(view==="title"||view==="benefit")return {order:view};
+    return {};
+  }
+  function visibleCreative(r,active,view){
+    const options=lab()&&active?{preset:ui.labPreset,format:"dynamic",draft:view!=="ref",reference:view==="ref",effect:variation(view)}:{};
+    return creative(data,r,ui,options);
+  }
+  function fitCreative(article,record,view){
+    if(view==="ref")return;
+    const warning=article.querySelector(".banner-warning");
+    const checkArea=warning && record.supplementAd && ui.country==="RU";
+    const flexible=data.strategy==="fixed" && article.matches(".mobile.pure.layout-B");
+    if(flexible){
+      const photo=article.querySelector(".split-photo"),img=photo.querySelector("img");
+      const budget=data.fixed.mobile;
+      const textAndMargins=article.offsetHeight-photo.offsetHeight-(warning?.offsetHeight||0);
+      const warningHeight=Math.max(warning?.offsetHeight||0,checkArea?Math.ceil(budget/10):0);
+      photo.style.height=Math.max(120,budget-textAndMargins-warningHeight)+"px";
+      photo.style.aspectRatio="auto";
+      if(img)img.style.objectFit="contain";
+      photo.style.background="#eef2e9";
+    }
+    if(checkArea){
+      const body=article.offsetHeight-warning.offsetHeight;
+      warning.style.minHeight=Math.max(warning.offsetHeight,Math.ceil(body/9))+"px";
+    }
+  }
+  function refreshStage(){
+    cancelAnimationFrame(frame);frame=requestAnimationFrame(drawStage);
+  }
+  function drawStage(){
+    const previouslyFocused=document.activeElement;
+    const navContainer=previouslyFocused?.closest(".carousel-pagination")?"#stage .carousel-pagination":"#stage-meta";
+    const restoreNavigationFocus=previouslyFocused?.matches("#stage button,#stage-meta button");
+    const r=selected(),shown=M.eligible(data,ui),index=shown.findIndex(x=>x.id===r?.id);
+    metrics=null;
+    if(!r||index<0){
+      const detail=r?M.reasons(r,ui).join(" · "):"Добавьте первую запись в карусель.";
+      put("#stage",`<div class="empty-preview">${icon("view",32)}<h3>${shown.length?"Слайд вне выборки":"Нет слайдов для показа"}</h3><p>${h(detail||"Выберите другой набор слайдов.")}</p>${shown.length?btn("slide","К первому доступному",{value:shown[0].id,cls:"outline"}):btn(r?"filter":"add",r?"Условия просмотра":"Добавить слайд",{cls:"outline"})}</div>`);
+      put("#stage-meta",`<span class="micro">Доступно слайдов: ${shown.length}</span>`);put("#measure","");renderHeights();return;
+    }
+    const views=lab()?({both:["ref","draft"],positions:["top","bottom"],hierarchy:["title","benefit"]}[ui.compare]||[ui.compare]):["cm"];
+    const gap=shown.length<2||shown.every(c=>c.sample.startsWith("pure"))?0:8;
+    const pageHeight=shown.length>1?44:0;
+    const measure=$("#measure");measure.style.width=ui.width+"px";
+    let firstScale=1;
+    const slidesMarkup=[];
+    for(const view of views){
+      const rows=data.strategy==="max"?shown:[r];
+      measure.innerHTML=rows.map(item=>visibleCreative(item,item.id===r.id,view)).join("");
+      Array.from(measure.children).forEach((article,i)=>fitCreative(article,rows[i],view));
+      const heights=Array.from(measure.children,n=>Math.ceil(n.offsetHeight));
+      const natural=heights[rows.indexOf(r)];
+      const target=data.strategy==="fixed"?data.fixed[ui.device]:data.strategy==="max"?Math.max(...heights):natural;
+      const info={natural,target,space:target-natural,next:target+gap+pageHeight};
+      if(view!=="ref"||!metrics)metrics=info;
+      const label=lab()?`<div class="view-caption"><i class="${view}"></i>${({draft:"Лабораторный черновик",ref:ui.device==="tablet"?"Базовая гипотеза Tablet":"Эталон E5",top:"Верхний блюр",bottom:"Нижний блюр",title:"Сначала заголовок",benefit:"Сначала скидка"})[view]} <span>${h(ui.labPreset)} · ${M.VERSION}</span></div>`:"";
+      const marker=ui.subset==="pure"?`<div class="next-block">Следующий блок страницы <span>y ${info.next}</span></div>`:"";
+      const boxHeight=info.next+(marker?42:0);
+      const body=visibleCreative(r,true,view);
+      const canvas=`<div data-view="${view}" class="preview-scale ${gap===0&&pageHeight?"pure-set":""}" data-height="${boxHeight}" style="width:${ui.width}px"><div class="slide-space" ${info.space<0?'inert data-overflow="true"':""} style="height:${target}px">${body}</div><div style="height:${gap}px"></div>${pagination(shown,r.id)}${marker}</div>`;
+      slidesMarkup.push(`<div class="view-cell">${label}<div class="paper-wrap"><div class="paper">${canvas}</div></div>${info.space<0?`<span class="deficit">${icon("alert",14)} Ошибка переполнения · не хватает ${-info.space} px. Для полного оффера измените высоту или стратегию.</span>`:""}</div>`);
+    }
+    measure.replaceChildren();
+    put("#stage",`<div class="canvas-views ${views.length>1?"paired":""}">${slidesMarkup.join("")}</div>`);
+    for(const scale of document.querySelectorAll(".preview-scale")){
+      const wrapper=scale.closest(".paper-wrap"),paper=scale.parentElement;
+      const factor=ui.expanded&&ui.actualSize?1:Math.min(1,wrapper.clientWidth/ui.width);
+      firstScale=factor;
+      scale.style.transform=`scale(${factor})`;paper.style.width=ui.width*factor+"px";paper.style.height=Number(scale.dataset.height)*factor+"px";
+      const article=scale.querySelector(".banner"),view=scale.dataset.view,preset=lab()?ui.labPreset:M.layout(r,ui.device).preset;
+      fitCreative(article,r,view);
+      const effect={...M.effectFor(data,r,ui.device,preset,lab()&&view!=="ref"),...variation(view)};
+      const report=document.createElement("div");report.className="review-metrics";wrapper.after(report);
+      const inspect=()=>{
+        if(!scale.isConnected)return;
+        article.querySelectorAll(".safe-box").forEach(el=>el.remove());
+        const asset=M.assetFor(data,M.layout(r,ui.device).photo,ui.device,preset,"dynamic");
+        const notes=PromoReview.diagnose(article,{effect,record:r,ui,safe:lab()&&ui.safe,lab:lab(),reference:view==="ref",framing:asset?.framing,viewportHeight:scale.querySelector(".slide-space").offsetHeight});
+        const displayed=article.getBoundingClientRect();
+        notes.unshift(`CSS ${article.offsetWidth} × ${article.offsetHeight} px · на экране ${Math.round(displayed.width)} × ${Math.round(displayed.height)} px · ${+(factor*100).toFixed(1)}%`);
+        report.replaceChildren(...notes.map(s=>{const p=document.createElement("p");p.textContent=s;return p;}));
+      };
+      inspect();
+      const img=article.querySelector(".creative-img");if(img&&!img.complete)img.addEventListener("load",inspect,{once:true});
+      const zone=scale.querySelector(".mobile .guard.blur,.mobile .guard.gradient");
+      if(zone){
+        const bounds=zone.getBoundingClientRect(),offer=scale.querySelector(".offer").getBoundingClientRect();
+        const excess=Math.ceil(Math.max(bounds.top-offer.top,offer.bottom-bounds.bottom)/factor);
+        if(excess>1){
+          const note=document.createElement("p");note.className="coverage-note";
+          note.textContent=`Текст выходит за зону эффекта на ${excess} px. Проверьте читаемость на фото.`;
+          wrapper.after(note);
+        }
+      }
+    }
+    const l=M.layout(r,ui.device),preset=lab()?ui.labPreset:l.preset;
+    const selectedAsset=M.assetFor(data,l["ready_"+ui.locale],ui.device,preset,"ready");
+    const caption=!lab()&&l.format==="ready"?h(selectedAsset?.label||"Готовый креатив"):`${preset} · ${M.PRESETS[preset].name}${ui.device==="tablet"?" · гипотеза":""}`;
+    put("#stage-meta",`<div class="canvas-meta" title="${h(caption)}">${icon("layers",15)}<b>${caption}</b><i></i><span class="mono">${ui.width} × ${metrics.target}</span><span class="zoom-meta">${Math.round(firstScale*100)}%</span></div>${navigateControls(shown,r)}`);
+    if(restoreNavigationFocus&&!previouslyFocused.isConnected){
+      const scope=previouslyFocused.closest(".paper")?"#stage":navContainer;
+      const selector=`[data-action="${escSel(previouslyFocused.dataset.action)}"]`+(previouslyFocused.dataset.value?`[data-value="${escSel(previouslyFocused.dataset.value)}"]`:"");
+      $(scope+" "+selector)?.focus({preventScroll:true});
+    }
+    renderHeights();
+  }
+  function render(){
+    document.body.classList.toggle("expanded",ui.expanded);
+    for(const selector of ["#appbar",".page-heading","#playlist","#heights","#inspector"]){
+      $(selector).inert=ui.expanded;
+    }
+    renderHeader();renderPreviewTools();renderDeck();renderInspector();refreshStage();
+  }
+  function changeSlide(id){
+    if(!data.records.some(r=>r.id===id))return;
+    ui.id=id;ui.labPreset=M.layout(selected(),ui.device).preset;
+    render();
+  }
+  function selectInDeck(){
+    const list=M.deckRecords(data,ui.subset);
+    if(list.some(r=>r.id===ui.id))return;
+    const r=list.find(item=>!M.reasons(item,ui).length)||list[0];
+    ui.id=r?.id||"";
+    if(r)ui.labPreset=M.layout(r,ui.device).preset;
+  }
+  function move(by){
+    const list=M.eligible(data,ui);if(!list.length)return;
+    const i=list.findIndex(r=>r.id===ui.id);changeSlide(list[(i+by+list.length)%list.length].id);
+  }
+  function reselect(){
+    const shown=M.eligible(data,ui);
+    if(shown.length&&!shown.some(r=>r.id===ui.id)){ui.id=shown[0].id;ui.labPreset=M.layout(shown[0],ui.device).preset;}
+  }
+  function setWidth(w){
+    ui.width=Math.max(320,Math.min(1920,Math.round(w||375)));
+    const newDevice=ui.width<768?"mobile":ui.width<1280?"tablet":"desktop";
+    if(ui.device!==newDevice){ui.device=newDevice;if(selected())ui.labPreset=M.layout(selected(),newDevice).preset;}
+    render();
+  }
+  function changeLayout(key,value){
+    const r=selected();
+    (ui.scope==="device"?r.overrides[ui.device]:r.common)[key]=value;
+    mark();render();
+  }
+  function mutation(){mark();render();}
+  function validateRecord(r){
+    const t=r.copy[ui.locale];
+    if(r.from&&r.to&&r.from>r.to)return "Проверьте порядок дат публикации.";
+    if(t.url&&!M.validTarget(t.url))return "Укажите относительный путь или веб-адрес http(s).";
+    return "";
+  }
+  function checkTargetUI(){
+    const input=$('[data-bind="copy.url"]');
+    if(input){
+      const invalid=!!input.value&&!M.validTarget(input.value);
+      input.setAttribute("aria-invalid",String(invalid));
+      input.setCustomValidity(invalid?"Укажите путь от / или веб-адрес http(s).":"");
+    }
+  }
+  async function persist(){
+    if(saving)return;
+    const invalid=data.records.find(r=>Object.values(r.copy).some(t=>t.url&&!M.validTarget(t.url))||(r.from&&r.to&&r.to<r.from));
+    if(invalid){ui.id=invalid.id;ui.mode="cm";ui.tab=invalid.from&&invalid.to&&invalid.to<invalid.from?"show":"copy";if(ui.tab==="copy")ui.locale=Object.keys(invalid.copy).find(k=>invalid.copy[k].url&&!M.validTarget(invalid.copy[k].url));render();checkTargetUI();toast(validateRecord(invalid));return;}
+    const sequence=changed;saving=true;renderHeader();
+    try{revision=await M.save(structuredClone(data),{...ui},revision);if(sequence===changed)dirty=false;toast("Кампания и лабораторные черновики сохранены в этом браузере.");}
+    catch(error){toast(error.message||"Не удалось сохранить локальный черновик.");}
+    finally{saving=false;renderHeader();}
+  }
+  function dialogContent(title,content,wide=false){
+    const dialog=$("#dialog");
+    if(!dialog.open)returnFocus=document.activeElement;
+    dialog.classList.toggle("wide",wide);
+    if(modalState!=="ad"){dialog.classList.remove("ad-popover","ad-sheet");dialog.style.removeProperty("left");dialog.style.removeProperty("top");}
+    put("#dialog-inner",`<div class="dialog-head"><h2 id="dialog-title">${h(title)}</h2>${btn("close","",{symbol:"close",cls:"icon-button",title:"Закрыть окно"})}</div><div class="dialog-body">${content}</div>`);
+    dialog.setAttribute("aria-labelledby","dialog-title");
+    if(!dialog.open)dialog.showModal();
+  }
+  function closeDialog(){if($("#dialog").open)$("#dialog").close();modalState=null;}
+  function adRows(record){
+    return [["Рекламодатель",record.advertiser],["ИНН",record.inn],["Идентификатор рекламы (erid)",record.erid],["Сайт",record.adSite]].filter(([label,value])=>label!=="Сайт"||value);
+  }
+  function adDetails(record){
+    const rows=adRows(record).map(([label,value])=>`<div class="definition"><small>${label}</small><strong>${h(value||"Не указан")}</strong></div>`).join("");
+    return rows+'<div class="dialog-buttons">'+btn("copy-ad","Скопировать erid",{value:"erid",disabled:!record.erid})+btn("copy-ad","Скопировать всё",{value:"all"})+'</div><p role="status" id="ad-feedback"></p>';
+  }
+  function showModal(kind,id){
+    modalState=kind;
+    const r=data.records.find(item=>item.id===id)||selected();
+    if(kind==="sources"){
+      const keys=[["audit","Системный аудит и архитектура"],["concepts","Лист согласования A/B/C"],["media","Декабрьские оригиналы маркетинга"],["formats","Компонент с двумя подачами"],["heights","Измерения карусели Pure-C"]];
+      dialogContent("Источники прототипа",`<p class="dialog-intro">Файл Rich components · Coral Club</p><div class="source-list">${keys.map(([k,l])=>sourceLink(M.sources[k],l)).join("")}</div><p class="form-note">Фотографии стартовых примеров взяты из декабрьской коллекции. Геометрия A/B/C основана на ${M.VERSION}. Планшетные композиции и параметры Design Lab проверяются как гипотезы. Немецкие тексты и адреса /test/ служат для проверки сценариев.</p>`);
+    }else if(kind==="filter"){
+      dialogContent("Условия предпросмотра",`<p class="dialog-intro">Выборка карусели для указанной страны, аудитории и даты.</p>`+
+        field("Язык","ui.locale",ui.locale,{options:M.LANGUAGES})+field("Страна","ui.country",ui.country,{options:Object.fromEntries(Object.entries(countries).filter(([k])=>k!=="all"))})+
+        field("Аудитория","ui.audience",ui.audience,{options:{guest:audiences.guest,member:audiences.member}})+field("Дата просмотра","ui.date",ui.date,{type:"date"})+`<p class="form-note" id="filter-result">В выборке: ${M.eligible(data,ui).length}</p>`+btn("close","Готово",{cls:"primary"}));
+    }else if(kind==="add"){
+      dialogContent("Добавить слайд",`<p class="dialog-intro">Выберите тип для новой тестовой записи. Композицию и содержимое можно изменить.</p><div class="type-list">${Object.entries(M.TYPES).map(([k,v],i)=>btn("create",`<span><b>${v}</b><small>${["Товар или подборка","Карточка нового продукта","Условия и переход к услуге","Дата, место и регистрация","Аннотация и ссылка на статью"][i]}</small></span>${icon("plus",16)}`,{value:k,cls:"type-btn",symbol:["layers","image","grid","clock","book"][i]})).join("")}</div>`);
+    }else if(kind==="gallery"){
+      const l=selectedLayout(),ready=l.format==="ready",key=ready?"ready_"+ui.locale:"photo",chosen=l[key];
+      const collection=ui.photoCollection||"december";
+      const library=!ready && collection==="december"
+        ? Object.fromEntries(Object.keys(PROMO_DECEMBER).map(key=>[key,PROMO_ASSETS[key]]))
+        : {...window.PROMO_ASSETS,...data.uploads};
+      const entries=Object.entries(library).filter(([,a])=>!!a.ready===ready&&(!ready||a.locale===ui.locale));
+      dialogContent(ready?"Готовые креативы":"Библиотека изображений",`<div class="gallery-tools"><span>${ready?select("ui.locale",M.LANGUAGES,ui.locale,"Язык готового файла"):select("ui.photoCollection",{december:"Декабрь · маркетинг",archive:"Вся библиотека и загрузки"},collection,"Коллекция изображений")}</span><label class="outline file-pick">${icon("upload",15)} Загрузить файл<input type="file" id="upload" accept="image/png,image/jpeg,image/webp,image/avif"></label></div>${ready?`<p class="gallery-note">${entries.length?"Выберите образец для теста подачи или загрузите файл именно этой кампании.":"Для этого языка пока нет готового креатива. Загрузите локализованный файл."}</p>`:""}<div class="gallery">${entries.map(([k,a])=>`<button class="asset-card" aria-pressed="${k===chosen}" data-action="choose-asset" data-value="${h(k)}"><img src="${h(a.src)}" alt=""><span><b>${h(a.label)}</b><small>${a.width} × ${a.height}${a.locale?" · "+h(a.locale.toUpperCase()):""}</small></span>${k===chosen?icon("check",16):""}</button>`).join("")}</div>`,true);
+    }else if(kind==="ad"&&r){
+      const anchor=document.activeElement.closest(".ad-tag")||document.querySelector("#stage .ad-tag");
+      const dialog=$("#dialog"),mobile=ui.width<768;
+      dialog.classList.toggle("ad-sheet",mobile);dialog.classList.toggle("ad-popover",!mobile);
+      dialogContent("Рекламная информация",adDetails(r));
+      if(!mobile&&anchor){
+        const box=anchor.getBoundingClientRect(),gap=8;
+        dialog.style.left=Math.max(gap,Math.min(box.right-dialog.offsetWidth,innerWidth-dialog.offsetWidth-gap))+"px";
+        dialog.style.top=Math.max(gap,box.bottom+gap+dialog.offsetHeight<=innerHeight?box.bottom+gap:box.top-gap-dialog.offsetHeight)+"px";
+      }else{dialog.style.removeProperty("left");dialog.style.removeProperty("top");}
+    }else if(kind==="target"&&r){
+      const t=r.copy[ui.locale];
+      dialogContent("Проверка перехода",`<p class="dialog-intro">${h(M.TYPES[r.type])} · ${h(r.name)} · ${ui.locale.toUpperCase()}</p><div class="definition"><small>Веб-адрес</small><strong>${h(t.url||"Не задан")}</strong><small>Назначение</small><span>${h({promo:"Товар или подборка",new:"Карточка продукта",service:"Страница сервиса",event:"Регистрация",article:"Локализованная статья"}[r.type])}</span><small>Открытие</small><span>${r.newWindow?"Новое окно":"Текущее окно"}</span>${r.sku?`<small>Связанные товары</small><span>${h(r.sku)}</span>`:""}${r.appUrl?`<small>Ссылка приложения</small><span>${h(r.appUrl)}</span>`:""}</div><p class="form-note">${M.validTarget(t.url)?"Предпросмотр назначения. Вы остаётесь в редакторе.":"Для проверки укажите веб-адрес в разделе «Контент»."}</p>`);
+    }else if(kind==="remove"&&r){
+      dialogContent("Удалить слайд?",`<p class="dialog-intro">«${h(r.name)}» и его адаптивные замены будут удалены из локального проекта.</p><div class="dialog-buttons">${btn("close","Оставить",{cls:"outline"})}${btn("confirm-remove","Удалить слайд",{cls:"danger"})}</div>`);
+    }
+  }
+  async function upload(file){
+    if(!file)return;
+    if(!["image/jpeg","image/png","image/webp","image/avif"].includes(file.type)||file.size>16*1024*1024){toast("Поддерживаются JPG, PNG, WebP и AVIF до 16 МБ.");return;}
+    try{
+      const src=await new Promise((ok,fail)=>{const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=fail;reader.readAsDataURL(file);});
+      const image=new Image();image.src=src;await image.decode();
+      const l=selectedLayout(),ready=l.format==="ready",key="local-"+crypto.randomUUID();
+      data.uploads[key]={label:file.name,src,width:image.naturalWidth,height:image.naturalHeight,ready,locale:ready?ui.locale:"",node:null};
+      closeDialog();changeLayout(ready?"ready_"+ui.locale:"photo",key);toast("Локальный файл добавлен в библиотеку.");
+    }catch{toast("Браузер не смог прочитать изображение.");}
+  }
+  function handleAction(action,value,id){
+    const r=selected();
+    switch(action){
+      case "mode": if(ui.mode!==value){ui.mode=value;ui.compare="draft";if(r)ui.labPreset=M.layout(r,ui.device).preset;}render();break;
+      case "device": ui.device=value;ui.width=M.DEVICES[value].width;if(r)ui.labPreset=M.layout(r,value).preset;render();break;
+      case "expand": ui.expanded=!ui.expanded;ui.actualSize=false;render();$('[data-action="expand"]').focus({preventScroll:true});break;
+      case "zoom": ui.actualSize=!ui.actualSize;refreshStage();break;
+      case "tab": ui.tab=value;renderInspector();checkTargetUI();break;
+      case "slide": changeSlide(value);break;
+      case "prev": move(-1);break;
+      case "next": move(1);break;
+      case "preset": changeLayout("preset",value);break;
+      case "format": changeLayout("format",value);if(value==="ready"&&!selectedLayout()["ready_"+ui.locale])showModal("gallery");break;
+      case "copy-ad": {
+        const content=value==="erid"?r.erid:adRows(r).filter(([,v])=>v).map(([k,v])=>k+": "+v).join("\n");
+        navigator.clipboard.writeText(content).then(()=>$("#ad-feedback").textContent="Скопировано",()=>$("#ad-feedback").textContent="Выделите и скопируйте данные вручную.");
+        break;
+      }
+      case "compare": ui.compare=value;render();break;
+      case "lab-preset": ui.labPreset=value;render();break;
+      case "save": void persist();break;
+      case "reset-key": delete r.overrides[ui.device][value];mutation();break;
+      case "reset-device": r.overrides[ui.device]={};mutation();toast("Адаптив снова наследует общие настройки.");break;
+      case "safe": ui.safe=!ui.safe;render();break;
+      case "angle": changeEffect(["effect","direction"],Number(value),false);break;
+      case "reset-stop": {
+        const [stop,channel]=value.split(".").map(Number);
+        const reference=M.baseEffect(ui.labPreset,ui.device).stops[stop][channel];
+        changeEffect(["stop",stop,channel],reference,false);
+        break;
+      }
+      case "reset-effect": {const key=M.draftKey(r.id,ui.device,ui.labPreset);if(data.drafts[key]){delete data.drafts[key][value];if(!Object.keys(M.baseEffect(ui.labPreset,ui.device)).some(k=>Object.hasOwn(data.drafts[key],k)))delete data.drafts[key];}mutation();break;}
+      case "reset-draft": delete data.drafts[M.draftKey(r.id,ui.device,ui.labPreset)];mutation();break;
+      case "choose-asset": {const key=selectedLayout().format==="ready"?"ready_"+ui.locale:"photo";closeDialog();changeLayout(key,value);break;}
+      case "create": {const record=M.makeRecord(value);record.order=Math.max(0,...data.records.map(x=>x.order))+100;data.records.push(record);ui.subset="all";ui.id=record.id;ui.scope="common";ui.tab="copy";ui.labPreset=record.common.preset;closeDialog();mutation();break;}
+      case "confirm-remove": data.records=data.records.filter(x=>x.id!==r.id);for(const key of Object.keys(data.drafts))if(key.startsWith(r.id+"/"))delete data.drafts[key];if(!M.deckRecords(data,ui.subset).length)ui.subset="all";selectInDeck();closeDialog();mutation();break;
+      case "archive-slides": ui.subset="archive";selectInDeck();render();break;
+      case "all-slides": ui.subset="all";selectInDeck();render();break;
+      case "pure-test": {
+        const pure=data.records.filter(item=>item.sample.startsWith("pure"));
+        if(!pure.length){toast("Обе тестовые записи Pure-C удалены из этой кампании.");break;}
+        Object.assign(ui,{subset:"pure",locale:"ru",device:"mobile",width:375,id:pure[0].id,mode:"cm",tab:"layout",scope:"common"});render();break;
+      }
+      case "close": closeDialog();break;
+      default: showModal(action,id);
+    }
+  }
+  function changeEffect(path,value,live){
+    const r=selected(),key=M.draftKey(r.id,ui.device,ui.labPreset);
+    const patch=data.drafts[key]||{};
+    if(path[0]==="stop"){
+      const stops=M.effectFor(data,r,ui.device,ui.labPreset,true).stops.map(s=>s.slice());
+      const i=Number(path[1]),j=Number(path[2]);stops[i][j]=Number(value);patch.stops=stops;
+    }else patch[path[1]]=value;
+    Object.assign(patch,{referenceVersion:r.layoutVersion,testedWidth:ui.width,testedLocale:ui.locale,sourceNode:ui.device==="tablet"?M.sources.tablet:M.sources[ui.labPreset][ui.device]});
+    data.drafts[key]=patch;mark();refreshStage();if(!live)renderInspector();
+    else {const reset=$('[data-action="reset-draft"]');if(reset)reset.disabled=false;}
+  }
+  function bind(input,live){
+    const name=input.dataset.bind;if(!name)return;
+    const [area,key]=name.split(".");
+    let value=input.type==="checkbox"?input.checked:input.value;
+    if(input.type==="number"||input.type==="range"){
+      if(value===""||!input.validity.valid){if(!live)input.reportValidity();return;}
+      value=Number(value);
+    }
+    const r=selected();
+    if(name==="ui.width"){if(!live)setWidth(value);return;}
+    if(area==="ui"){
+      if(key==="date"&&!value)return;
+      ui[key]=value;if(modalState==="gallery"){render();showModal("gallery");return;}
+      if(["locale","country","audience","date"].includes(key))reselect();render();
+      if(modalState==="filter"&&$("#filter-result"))$("#filter-result").textContent="В выборке: "+M.eligible(data,ui).length;return;
+    }
+    if(area==="data"){
+      if(key==="fixed")data.fixed[ui.device]=value;else data[key]=value;
+      mark();refreshStage();return;
+    }
+    if(!r)return;
+    if(area==="market"){
+      r.warningMarkets??={};
+      if(value==="inherit")delete r.warningMarkets[ui.country];else r.warningMarkets[ui.country]=value==="true";
+      mutation();return;
+    }
+    if(area==="hex"){
+      if(live)return;
+      if(!/^#[a-f0-9]{6}$/i.test(value)){input.setCustomValidity("Введите шесть HEX-цифр после #");input.reportValidity();return;}
+      input.setCustomValidity("");changeEffect(["effect","color"],value,false);return;
+    }
+    if(area==="layout"){changeLayout(key,value);return;}
+    if(area==="embedded"){changeLayout(key+"_"+ui.locale,value?selectedLayout()["ready_"+ui.locale]:"");return;}
+    if(area==="effect"||area==="stop"){changeEffect(name.split("."),value,live);if(live){
+      for(const peer of document.querySelectorAll('[data-bind="effect.'+CSS.escape(key)+'"]'))if(peer!==input)peer.value=value;
+      if(key==="color"){const hex=$('[data-bind="hex.color"]');if(hex)hex.value=value;}
+    }return;}
+    if(area==="record"){r[key]=value;}else if(area==="copy"){r.copy[ui.locale][key]=value;}
+    mark();renderDeck();refreshStage();checkTargetUI();
+    if(!live&&(input.type==="checkbox"||input.tagName==="SELECT"||ui.tab==="show"))renderInspector();
+  }
+  function keepFocus(button){
+    if(button.isConnected||$("#dialog").open)return;
+    const match=`[data-action="${escSel(button.dataset.action)}"]${button.dataset.value!==undefined?`[data-value="${escSel(button.dataset.value)}"]`:""}`;
+    $(match)?.focus({preventScroll:true});
+  }
+  document.addEventListener("click",event=>{
+    const b=event.target.closest("[data-action]");if(!b||b.disabled)return;
+    handleAction(b.dataset.action,b.dataset.value,b.dataset.id);
+    if(event.detail===0)keepFocus(b);
+  });
+  document.addEventListener("input",event=>{
+    const el=event.target;
+    if(el.matches('textarea,input[type="text"],input[type="url"],input[type="range"],input[type="color"]')&&el.dataset.bind)bind(el,true);
+  });
+  document.addEventListener("change",event=>{
+    const el=event.target;
+    if(el.dataset.bind==="hex.color"||el.type==="color"){bind(el,false);return;}
+    if(el.id==="upload"){void upload(el.files[0]);return;}
+    if(el.matches('textarea,input[type="text"],input[type="url"],input[type="color"]'))return;
+    if(el.dataset.bind)bind(el,false);
+  });
+  document.addEventListener("keydown",event=>{
+    if(event.key==="Escape"&&ui.expanded&&!$("#dialog").open){ui.expanded=false;ui.actualSize=false;render();$('[data-action="expand"]')?.focus();}
+    if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="s"){event.preventDefault();void persist();}
+  });
+  $("#dialog").addEventListener("close",()=>{modalState=null;if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});});
+  $("#dialog").addEventListener("click",event=>{if(event.target===$("#dialog")){const rect=event.target.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)closeDialog();}});
+  let lastWidth=0;
+  new ResizeObserver(entries=>{const width=entries[0].contentRect.width;if(width!==lastWidth){lastWidth=width;refreshStage();}}).observe($("#stage"));
+  document.fonts.addEventListener("loadingdone",refreshStage);
+  document.querySelectorAll("[data-icon]").forEach(el=>el.innerHTML=icon(el.dataset.icon));
+  async function boot(){
+    try{const saved=await M.restore();if(saved?.data?.schema===1){data=M.readSavedProject(saved);ui={...ui,...saved.ui,expanded:false,actualSize:false};revision=saved.revision;}}
+    catch{storageError="Локальное хранилище недоступно. Сохранение потребует разрешения браузера.";}
+    selectInDeck();
+    render();if(storageError)toast(storageError);
+  }
+  void boot();
+})();

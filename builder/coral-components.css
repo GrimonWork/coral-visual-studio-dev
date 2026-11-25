@@ -1,0 +1,98 @@
+/* Rendered counterparts of Typography Global and the Rich components masters.
+   E5 reference banners retain their original styling for side-by-side comparison. */
+:root {
+  --st-selectable-borderRadius-size-pill: 160px;
+  --st-global-distance-space-inset-x: 2px;
+  --st-global-distance-space-inset-lg: 10px;
+  --st-global-distance-space-inset-xl: 12px;
+  --st-global-distance-space-stack-xs: 4px;
+  --st-content-background-color-default-solid-invert: #091219;
+  --st-content-foreground-color-neutral-invert-primary: rgb(255 255 255 / 94%);
+  --text-display-xxs: 600 40px/48px Suisse, Arial, sans-serif;
+  --text-heading-md: 600 32px/40px Suisse, Arial, sans-serif;
+  --text-heading-xs: 600 24px/32px Suisse, Arial, sans-serif;
+  --text-label-md: 500 16px/20px Suisse, Arial, sans-serif;
+  --text-label-sm: 500 14px/16px Suisse, Arial, sans-serif;
+  --text-label-xs: 500 13px/16px Suisse, Arial, sans-serif;
+  --st-content-background-color-default-solid-normal: #fff;
+  --st-content-foreground-color-neutral-primary: #39444c;
+  --st-content-foreground-color-neutral-secondary: #75828b;
+  --st-content-border-color-default-invert: rgb(255 255 255 / 94%);
+  --st-action-background-color-neutral-invert-normal: #fff;
+  --st-action-background-color-neutral-solid-hover: rgb(7 18 27 / 90%);
+  --st-action-background-color-neutral-solid-active: rgb(4 8 13 / 96%);
+  --text-body-md: 400 16px/24px Suisse, Arial, sans-serif;
+  --text-body-sm: 400 14px/20px Suisse, Arial, sans-serif;
+  --text-body-xs: 400 13px/20px Suisse, Arial, sans-serif;
+  --st-action-background-color-primary-solid-normal: #004c50;
+  --st-action-background-color-primary-solid-hover: #003032;
+  --st-action-background-color-primary-solid-active: #001517;
+}
+.review-layout:not(.pure) {
+  --ink:var(--st-content-foreground-color-neutral-primary);
+  --secondary:var(--st-content-foreground-color-neutral-secondary);
+}
+.review-layout.layout-C .offer {color:var(--st-content-foreground-color-neutral-invert-primary);}
+.review-layout .offer-description {font:var(--text-body-md);}
+.review-layout .offer-title {font:var(--text-display-xxs);}
+.review-layout.tablet .offer-title {font:var(--text-heading-md);}
+.review-layout.mobile .offer-title {font:var(--text-heading-xs);}
+.review-layout .restrictions {font:var(--text-body-sm);}
+.review-layout.mobile .restrictions {font:var(--text-body-xs);}
+.review-layout.mobile :is(.offer-phrase,.offer-description,.event-line) {font:var(--text-body-sm);}
+.review-layout .deadline {font:var(--text-label-md);}
+.review-layout.mobile .deadline {font:var(--text-label-xs);}
+.banner:not(.e5-reference) .offer-cta {
+  font:var(--text-label-md); border-radius:var(--st-selectable-borderRadius-size-pill); min-height:48px;min-width:0;letter-spacing:-.014em;
+  padding:var(--st-global-distance-space-inset-xl) calc(var(--st-global-distance-space-inset-xl) + 8px);
+  background:var(--st-action-background-color-primary-solid-normal);color:rgb(255 255 255 / 84%);
+}
+/* Figma rounds hug widths up to a whole design pixel. Mobile CTAs fill their column. */
+.banner:not(.e5-reference,.mobile) .offer-cta,
+.banner:not(.e5-reference) .new-label {
+  width:calc-size(fit-content, round(up, size, 1px));
+}
+.banner:not(.e5-reference) .offer-cta:hover {background:var(--st-action-background-color-primary-solid-hover);color:rgb(255 255 255 / 94%);}
+.banner:not(.e5-reference) .offer-cta:active {background:var(--st-action-background-color-primary-solid-active);color:white;}
+.review-layout.layout-C .offer-cta {background:var(--st-action-background-color-neutral-invert-normal);color:var(--st-content-foreground-color-neutral-primary);}
+.review-layout.layout-C .offer-cta:hover {background:var(--st-action-background-color-neutral-solid-hover);color:var(--st-content-foreground-color-neutral-invert-primary);}
+.review-layout.layout-C .offer-cta:active {background:var(--st-action-background-color-neutral-solid-active);color:var(--st-content-foreground-color-neutral-invert-primary);}
+.banner .offer-cta:focus-visible,.banner .ad-tag:focus-visible {outline:2px solid #111;box-shadow:0 0 0 4px white;}
+.banner:not(.e5-reference) .new-label {
+  display:inline-flex;align-items:center;min-height:24px;padding:var(--st-global-distance-space-inset-x) var(--st-global-distance-space-inset-lg);border-radius:var(--st-selectable-borderRadius-size-pill);
+  font:var(--text-label-sm);color:var(--st-content-foreground-color-neutral-secondary);background:var(--st-content-background-color-default-solid-normal);
+}
+.banner:not(.e5-reference) .ad-tag {
+  display:inline-flex;align-items:center;justify-content:center;gap:var(--st-global-distance-space-stack-xs);min-height:24px;padding:4px 8px 4px var(--st-global-distance-space-inset-lg);
+  border:0;border-radius:var(--st-selectable-borderRadius-size-pill);background:rgb(from var(--st-content-background-color-default-solid-invert) r g b / 60%);backdrop-filter:blur(12px);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--st-content-border-color-default-invert) 17%, transparent);color:var(--st-content-foreground-color-neutral-invert-primary);font:var(--text-label-sm);
+}
+.banner:not(.e5-reference).mobile .ad-tag,.banner:not(.e5-reference).tablet .ad-tag {font:var(--text-label-xs);}
+@media (hover:hover) {
+  .banner:not(.e5-reference,.mobile) .ad-tag:hover {
+    background:rgb(from var(--st-content-background-color-default-solid-invert) r g b / 72%);
+  }
+}
+.banner:not(.e5-reference,.mobile) .ad-tag:active {
+  background:rgb(from var(--st-content-background-color-default-solid-invert) r g b / 80%);
+}
+.banner:not(.e5-reference) .ad-tag:focus-visible {
+  outline:2px solid #111;
+  outline-offset:2px;
+  background:var(--st-content-background-color-default-solid-invert);
+  box-shadow:0 0 0 2px white, inset 0 0 0 1px color-mix(in srgb, var(--st-content-border-color-default-invert) 17%, transparent);
+}
+.banner:not(.e5-reference) .ad-tag::before {inset:-10px 0;}
+.review-layout.mobile:not(.layout-B) .offer-title {max-width:calc(100% - 80px);}
+.preview-scale:not([data-view="ref"]) .carousel-pagination button {width:20px;}
+.preview-scale:not([data-view="ref"]) .carousel-pagination button i {
+  width:8px;height:8px;border-radius:50%;background:#424242;opacity:.35;
+}
+.preview-scale:not([data-view="ref"]) .carousel-pagination button[aria-current] i {opacity:1;}
+dialog.ad-popover {position:fixed;margin:0;width:min(360px,calc(100% - 16px));}
+dialog.ad-popover::backdrop {background:transparent;}
+dialog.ad-sheet {position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,480px);border-radius:16px 16px 0 0;}
+:is(.ad-popover,.ad-sheet) .definition {align-items:start;gap:2px;flex-direction:column;margin-bottom:8px;font:var(--text-body-sm);}
+:is(.ad-popover,.ad-sheet) .definition strong {overflow-wrap:anywhere;}
+:is(.ad-popover,.ad-sheet) .dialog-head h2 {font:var(--text-label-md);}
+
