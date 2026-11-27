@@ -66,6 +66,41 @@
     put("#inspector",header+(lab()?"":`<div class="inspector-tabs" role="group" aria-label="Раздел настроек">${Object.entries(tabs).map(([k,v])=>btn("tab",v,{value:k,pressed:k===ui.tab})).join("")}</div>`)+
       `<div class="inspector-body">${content}</div>`+(!lab()&&ui.tab==="show"?`<div class="remove-row">${btn("remove","Удалить слайд",{symbol:"trash",cls:"danger-link"})}</div>`:""));
   }
+  function updateFocusControl(article){
+    const control=$('[data-bind="layout.focus"]');
+    if(!control)return;
+    const img=article?.querySelector(".creative-img");
+    // Source panoramas have their own art direction. Manual cover fills the entire media layer.
+    const slot=article?.querySelector(".split-photo, .media-layers");
+    const note=$("#crop-note");
+    const focus=selectedLayout().focus;
+    let axis="",message="";
+    if(img && slot && img.naturalWidth && img.naturalHeight){
+      const width=slot.clientWidth,height=slot.clientHeight;
+      const scale=Math.max(width/img.naturalWidth,height/img.naturalHeight);
+      if(getComputedStyle(img).objectFit==="cover"){
+        if(img.naturalWidth*scale-width>0.5)axis="x";
+        else if(img.naturalHeight*scale-height>0.5)axis="y";
+      }
+      if(!axis)message="В этом окне фото помещается целиком.";
+    }
+    const labels=axis==="x"?["Фокус слева","Фокус справа"]:["Фокус сверху","Фокус снизу"];
+    for(const [index,key] of ["start","end"].entries()){
+      const option=control.querySelector('option[value="'+key+'"]');
+      option.textContent=labels[index];
+      option.disabled=option.hidden=!axis;
+    }
+    // Older drafts stored a horizontal-only focus. Keep their rendered position until edited.
+    let value=focus;
+    if(focus==="left" || focus==="right")value=axis==="x"?(focus==="left"?"start":"end"):"center";
+    control.value=(!axis && value!=="source")?"center":value;
+    control.disabled=!img || !slot;
+    if(ui.scope==="common" && Object.hasOwn(selected().overrides[ui.device],"focus")){
+      message="В предпросмотре действует отдельная настройка фокуса для "+M.DEVICES[ui.device].name+".";
+    }
+    note.textContent=message;
+    note.hidden=!message;
+  }
   function renderHeights(){
     const s=data.strategy, m=metrics;
     put("#heights",`<div class="panel-head"><div class="head-label">${icon("stack",18)}<h2>Высота карусели</h2></div>${btn("pure-test","Тест Pure-C",{symbol:"ruler",cls:"small-link"})}</div>
@@ -97,7 +132,10 @@
       const warningHeight=Math.max(warning?.offsetHeight||0,checkArea?Math.ceil(budget/10):0);
       photo.style.height=Math.max(120,budget-textAndMargins-warningHeight)+"px";
       photo.style.aspectRatio="auto";
-      if(img)img.style.objectFit="contain";
+      if(img){
+        img.style.objectFit="contain";
+        if(["start","end"].includes(M.layout(record,ui.device).focus))img.style.objectPosition="center";
+      }
       photo.style.background="#eef2e9";
     }
     if(checkArea){
@@ -115,6 +153,7 @@
     const r=selected(),shown=M.eligible(data,ui),index=shown.findIndex(x=>x.id===r?.id);
     metrics=null;
     if(!r||index<0){
+      updateFocusControl(null);
       const detail=r?M.reasons(r,ui).join(" · "):"Добавьте первую запись в карусель.";
       put("#stage",`<div class="empty-preview">${icon("view",32)}<h3>${shown.length?"Слайд вне выборки":"Нет слайдов для показа"}</h3><p>${h(detail||"Выберите другой набор слайдов.")}</p>${shown.length?btn("slide","К первому доступному",{value:shown[0].id,cls:"outline"}):btn(r?"filter":"add",r?"Условия просмотра":"Добавить слайд",{cls:"outline"})}</div>`);
       put("#stage-meta",`<span class="micro">Доступно слайдов: ${shown.length}</span>`);put("#measure","");renderHeights();return;
@@ -154,6 +193,7 @@
       const report=document.createElement("div");report.className="review-metrics";wrapper.after(report);
       const inspect=()=>{
         if(!scale.isConnected)return;
+        if(view==="cm")updateFocusControl(article);
         article.querySelectorAll(".safe-box").forEach(el=>el.remove());
         const asset=M.assetFor(data,M.layout(r,ui.device).photo,ui.device,preset,"dynamic");
         const notes=PromoReview.diagnose(article,{effect,record:r,ui,safe:lab()&&ui.safe,lab:lab(),reference:view==="ref",framing:asset?.framing,viewportHeight:scale.querySelector(".slide-space").offsetHeight});
@@ -368,7 +408,7 @@
       case "device": ui.device=value;ui.width=M.DEVICES[value].width;if(r)ui.labPreset=M.layout(r,value).preset;render();break;
       case "expand": ui.expanded=!ui.expanded;ui.actualSize=false;render();$('[data-action="expand"]').focus({preventScroll:true});break;
       case "zoom": ui.actualSize=!ui.actualSize;refreshStage();break;
-      case "tab": ui.tab=value;renderInspector();checkTargetUI();break;
+      case "tab": ui.tab=value;renderInspector();updateFocusControl($('#stage [data-view="cm"] .banner'));checkTargetUI();break;
       case "slide": changeSlide(value);break;
       case "prev": move(-1);break;
       case "next": move(1);break;

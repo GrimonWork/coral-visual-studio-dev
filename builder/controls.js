@@ -63,7 +63,7 @@
     const baked=(label,key)=>toggle(label,"embedded."+key,Boolean(a)&&l[key+"_"+ui.locale]===l["ready_"+ui.locale])+(ui.scope==="device"&&Object.hasOwn(r.overrides[d],key+"_"+ui.locale)?reset(key+"_"+ui.locale):"");
     const checks=ready&&a?block("Текст внутри файла",(r.copy[ui.locale].restrictions?baked("Ограничения уже в файле","termsIn"):"")+(r.showWarning&&r.copy[ui.locale].warning?baked("Дисклеймер уже в файле","warningIn"):"")):"";
     const focus=ready?block("Действие на креативе",action,reset("readyCta")):
-      block("Кадрирование",select("layout.focus",{source:"Кадр из источника",left:"Фокус слева",center:"Фокус по центру",right:"Фокус справа"},l.focus,"Фокус кадра"),reset("focus"));
+      block("Кадрирование",select("layout.focus",{source:"Кадр из источника",start:"К началу кадра",center:"Фокус по центру",end:"К концу кадра"},l.focus,"Фокус кадра")+'<p class="micro" id="crop-note" hidden></p>',reset("focus"));
     return scopeBlock(r,ui)+format+composition+media+focus+(ready&&(r.copy[ui.locale].restrictions||r.showWarning&&r.copy[ui.locale].warning)?checks:"")+`<div class="inherit-summary">${Object.entries(M.DEVICES).map(([k,d])=>`<span>${icon(k,14)} ${d.name}<b>${Object.keys(r.overrides[k]).length||"↳"}</b></span>`).join("")}</div>`;
   }
   function copyPanel(r,ui){
