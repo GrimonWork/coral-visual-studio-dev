@@ -5,6 +5,7 @@
   const $=s=>document.querySelector(s), put=(sel,html)=>{$(sel).innerHTML=html;};
   let data=M.initialData(),ui=M.initialUI(),revision=0,dirty=false,saving=false,changed=0,storageError="";
   let metrics=null,frame=0,toastTimer,modalState=null,returnFocus=null;
+  let exporting=false;
   const selected=()=>data.records.find(r=>r.id===ui.id);
   const selectedLayout=()=>ui.scope==="device"?M.layout(selected(),ui.device):selected().common;
   const lab=()=>ui.mode==="lab";
@@ -33,7 +34,7 @@
   function renderPreviewTools(){
     if(!Object.hasOwn(comparisons(),ui.compare))ui.compare="draft";
     const count=Number(ui.country!=="RU")+Number(ui.audience!=="guest")+Number(ui.date!=="2026-11-25");
-    put("#preview-head",`<div class="panel-head"><div class="head-label"><span class="live-dot"></span><h2>Предпросмотр</h2></div><div class="head-actions"><label class="locale-pick">${icon("globe",15)}${select("ui.locale",Object.fromEntries(Object.keys(M.LANGUAGES).map(k=>[k,k.toUpperCase()])),ui.locale,"Язык предпросмотра")}</label>
+    put("#preview-head",`<div class="panel-head"><div class="head-label"><span class="live-dot"></span><h2>Предпросмотр</h2></div><div class="head-actions">${lab()?"":btn("export-png","Скачать PNG",{cls:"outline",disabled:exporting})}<label class="locale-pick">${icon("globe",15)}${select("ui.locale",Object.fromEntries(Object.keys(M.LANGUAGES).map(k=>[k,k.toUpperCase()])),ui.locale,"Язык предпросмотра")}</label>
       ${btn("filter",count?String(count):"",{cls:"icon-button",symbol:"tune",title:"Страна, аудитория и дата просмотра"})}
       ${btn("expand","",{cls:"icon-button",symbol:ui.expanded?"collapse":"expand",title:ui.expanded?"Закрыть большой просмотр":"Развернуть предпросмотр"})}</div></div>`);
     put("#stage-tools",`<div class="stage-tools"><div class="devices" aria-label="Адаптив">${Object.entries(M.DEVICES).map(([k,d])=>btn("device",`<span>${d.name}</span>`,{symbol:k,value:k,pressed:ui.device===k,title:d.name})).join("")}</div>
@@ -311,6 +312,55 @@
       closeDialog();changeLayout(ready?"ready_"+ui.locale:"photo",key);toast("Локальный файл добавлен в библиотеку.");
     }catch{toast("Браузер не смог прочитать изображение.");}
   }
+  async function downloadSlide(){
+    if(exporting || lab())return;
+    const record=selected();
+    if(!record){toast("Выберите слайд для экспорта.");return;}
+    const {device,locale}=ui;
+    const name=record.name.trim().replace(/[^\p{L}\p{N}_+-]+/gu,"-").replace(/^-+|-+$/g,"") || "banner";
+    exporting=true;
+    renderPreviewTools();
+    try{
+      await document.fonts.ready;
+      await new Promise(requestAnimationFrame);
+      const banner=$('#stage [data-view="cm"] .banner');
+      if(!banner || banner.dataset.record!==record.id){
+        throw new Error("Выберите видимый слайд для экспорта.");
+      }
+      const photo=banner.querySelector("img.creative-img");
+      if(!photo)throw new Error("Добавьте изображение перед скачиванием PNG.");
+      try{await photo.decode();}catch{throw new Error("Не удалось загрузить изображение баннера.");}
+      const space=banner.closest(".slide-space");
+      if(space.dataset.overflow || banner.offsetHeight>space.clientHeight){
+        throw new Error("Слайд переполнен. Увеличьте высоту карусели или сократите оффер.");
+      }
+      // Preserve the rendered discount row when the SVG renderer rounds fractional text widths.
+      const benefit=banner.querySelector(".benefit");
+      const amount=benefit?.querySelector(".amount");
+      const term=benefit?.querySelector(".term");
+      const sameRow=amount && term && term.getBoundingClientRect().top<amount.getBoundingClientRect().bottom;
+      const wrap=benefit?.style.flexWrap;
+      let blob;
+      try{
+        if(sameRow)benefit.style.flexWrap="nowrap";
+        blob=await htmlToImage.toBlob(banner,{
+          width:banner.offsetWidth,height:banner.offsetHeight,pixelRatio:1
+        });
+      }finally{
+        if(sameRow)benefit.style.flexWrap=wrap;
+      }
+      if(!blob)throw new Error("Браузер не смог создать PNG.");
+      if(!banner.isConnected || ui.device!==device || ui.locale!==locale){
+        throw new Error("Предпросмотр изменился. Скачайте текущий слайд ещё раз.");
+      }
+      const link=document.createElement("a");
+      link.href=URL.createObjectURL(blob);
+      link.download=name+"-"+device+"-"+locale+".png";
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+    }catch(error){toast(error.message || "Не удалось скачать PNG.");}
+    finally{exporting=false;renderPreviewTools();}
+  }
   function handleAction(action,value,id){
     const r=selected();
     switch(action){
@@ -331,6 +381,7 @@
       }
       case "compare": ui.compare=value;render();break;
       case "lab-preset": ui.labPreset=value;render();break;
+      case "export-png": void downloadSlide();break;
       case "save": void persist();break;
       case "reset-key": delete r.overrides[ui.device][value];mutation();break;
       case "reset-device": r.overrides[ui.device]={};mutation();toast("Адаптив снова наследует общие настройки.");break;
