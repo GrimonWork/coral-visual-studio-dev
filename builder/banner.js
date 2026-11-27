@@ -57,7 +57,7 @@
     const cta=t.cta&&record.showCta?`<button type="button" class="offer-cta" data-action="target" data-id="${escape(record.id)}">${escape(t.cta)}</button>`:"";
     const disclaimer=visibleWarning&&t.warning?`<div class="banner-warning"><span>${escape(t.warning)}</span></div>`:"";
     const alt=format==="ready"?(t.creativeAlt||asset?.alt||asset?.label||""):(t.alt||asset?.label||"");
-    let position={left:"20% center",center:"center",right:"80% center",source:"center"}[common.focus]||"center";
+    let position={start:"20% 20%",end:"80% 80%",left:"20% center",center:"center",right:"80% center",source:"center"}[common.focus]||"center";
     if(key==="mine"&&mobile&&preset==="A"&&common.focus==="source")position="center 64%";
     const framing=format==="dynamic"&&common.focus==="source"?asset?.framing:null;
     if(framing?.splitY&&!mobile&&preset==="B")position=`center ${framing.splitY}%`;
