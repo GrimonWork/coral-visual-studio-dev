@@ -1,0 +1,416 @@
+/* Acceptance checks for the Coral Visual Studio pilot (section 11 of the brief).
+   Usage: node tests/visual-studio.cjs [output-dir] [port]
+   Runs two local servers on the same port one after another: first the published Builder
+   (git archive of BASE_SHA) to save an "old" project, then this branch to open it.
+   Each run uses a fresh isolated browser context, never the data of the live site. */
+"use strict";
+const {chromium}=require("playwright");
+const {spawn,execFileSync}=require("node:child_process");
+const fs=require("node:fs"),path=require("node:path"),os=require("node:os");
+
+const ROOT=path.resolve(__dirname,".."),OUT=path.resolve(process.argv[2]||path.join(ROOT,"test-results/visual-studio"));
+const PORT=Number(process.argv[3]||4191),URL_=`http://127.0.0.1:${PORT}/`,BASE_SHA=process.env.BASE_SHA||"077f2b9";
+fs.mkdirSync(OUT,{recursive:true});
+const results=[];let page,ctx,browser,server;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function ok(cond,message){if(!cond)throw new Error(message);}
+async function step(name,fn){
+  const t=Date.now();
+  try{const detail=await fn();results.push({name,ok:true,ms:Date.now()-t,detail:detail||""});console.log("✓",name,detail?"· "+detail:"");}
+  catch(e){results.push({name,ok:false,ms:Date.now()-t,error:e.message});console.log("✗",name,"·",e.message);await shot("fail-"+results.length);}
+  /* A failed step must not leave a dialog open over the next one. */
+  try{await page.evaluate(()=>{const d=document.getElementById("dialog");if(d?.open)d.close();});}catch{}
+}
+async function shot(name,target=page){try{await target.screenshot({path:path.join(OUT,name+".png"),fullPage:false});}catch{}}
+function serve(dir){
+  return new Promise((resolve,reject)=>{
+    const fonts=path.join(ROOT,"builder","fonts");
+    const proc=spawn(process.execPath,[path.join(dir,"serve.cjs"),String(PORT)],{env:{...process.env,PROMO_FONT_DIR:fonts},stdio:["ignore","pipe","pipe"]});
+    proc.stdout.on("data",d=>{if(String(d).includes("http://"))resolve(proc);});
+    proc.stderr.on("data",d=>reject(new Error(String(d))));
+  });
+}
+async function stop(){if(server){server.kill();await wait(300);server=null;}}
+const state=()=>page.evaluate(()=>{const s=VS.state();return JSON.parse(JSON.stringify({data:s.data,ui:s.ui}));});
+const click=async(sel,delay=500)=>{await page.locator(sel).first().click();await wait(delay);};
+const toastText=()=>page.locator("#status").textContent();
+async function open(studio=true){
+  page=await ctx.newPage();
+  page.on("pageerror",e=>results.push({name:"page error",ok:false,error:e.message}));
+  await page.goto(URL_);await page.waitForFunction(studio=>(!studio||window.VS)&&document.querySelector("#appbar .topbar"),studio);await wait(900);
+  return page;
+}
+async function save(){await click('[data-action="save"]',900);}
+async function object(o){await click(`[data-action="object"][data-value="${o}"]`,1200);}
+async function mode(m){await click(`#appbar [data-action="mode"][data-value="${m}"]`,700);}
+async function frame(id,tab){await click(`[data-action="vs-frame"][data-value="${id}"]`,900);if(tab)await click(`[data-action="vs-tab"][data-value="${tab}"]`,900);}
+async function approve(kind,comment=""){
+  const sel=`[data-action="vs-approve"][data-value*="|${kind}|"]`;
+  if(await page.locator(sel).isDisabled())return;
+  if(comment)await page.locator(`#vs-comment-${kind}`).fill(comment);
+  await click(sel,800);
+}
+
+(async()=>{
+  browser=await chromium.launch();
+  ctx=await browser.newContext({viewport:{width:1500,height:1000},acceptDownloads:true});
+
+  /* 0. The published version saves an old project in this isolated profile. */
+  const base=fs.mkdtempSync(path.join(os.tmpdir(),"vs-base-"));
+  let baseOk=true;
+  try{execFileSync("bash",["-c",`git -C "${ROOT}" archive ${BASE_SHA} builder | tar -x -C "${base}"`]);}catch(e){baseOk=false;console.log("! base archive failed:",e.message);}
+  const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAIAAAD/gAIDAAAAXklEQVR4nO3QMQEAAAjDMMC/ZxDBjYQ7tJ0F2pnn9QIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPwGTbQBg4mKDB0AAAAASUVORK5CYII=","base64");
+  const uploadFile=path.join(OUT,"old-upload.png");fs.writeFileSync(uploadFile,png);
+  if(baseOk)await step("Опубликованная версия сохраняет тестовый проект",async()=>{
+    server=await serve(path.join(base,"builder"));await open(false);
+    await click('[data-action="slide"][data-value="december-artichoke"]');
+    await click('[data-action="tab"][data-value="copy"]');
+    await page.locator('[data-bind="copy.title"]').fill("Корал Артишок · старый проект");await wait(200);
+    await click('[data-action="tab"][data-value="layout"]');
+    await click('[data-action="device"][data-value="mobile"]');
+    await page.locator('[data-bind="ui.scope"]').selectOption("device");await wait(300);
+    await click('[data-action="preset"][data-value="C"]');
+    await click('[data-action="gallery"]');await page.locator("#upload").setInputFiles(uploadFile);await wait(800);
+    await click('#appbar [data-action="mode"][data-value="lab"]');
+    await page.locator('input[type="range"][data-bind="effect.opacity"]').first().fill("40");await wait(300);
+    await click('#appbar [data-action="mode"][data-value="cm"]');
+    await save();
+    const t=await toastText();ok(/сохранены/.test(t),"нет подтверждения сохранения: "+t);
+    await page.close();await stop();
+    return "заголовок, замена Mobile (C), загруженное фото и черновик Design Lab";
+  });
+
+  /* 1. This branch opens the old project and saves it again. */
+  server=await serve(path.join(ROOT,"builder"));
+  await step("Старый проект открывается и сохраняется повторно",async()=>{
+    await open();
+    let s=await state();
+    const r=s.data.records.find(x=>x.id==="december-artichoke");
+    if(baseOk){
+      ok(r.copy.ru.title==="Корал Артишок · старый проект","заголовок потерян");
+      ok(r.overrides.mobile.preset==="C","замена Mobile потеряна");
+      ok(Object.keys(s.data.uploads).some(k=>k.startsWith("local-")),"загруженное фото потеряно");
+      ok(Object.keys(s.data.drafts).length>0,"черновик Design Lab потерян");
+    }
+    ok(s.data.vs&&s.data.vs.schema===1,"нет data.vs после миграции");
+    const again=await page.evaluate(()=>{const d=structuredClone(VS.state().data),before=JSON.stringify(d.vs);VSModel.migrate(d);VSModel.migrate(d);return before===JSON.stringify(d.vs);});
+    ok(again,"повторная миграция меняет данные");
+    await save();await page.reload();await wait(1200);
+    s=await state();
+    const r2=s.data.records.find(x=>x.id==="december-artichoke");
+    ok(r2.copy.ru.title===r.copy.ru.title&&r2.overrides.mobile.preset===r.overrides.mobile.preset,"после повторного сохранения данные изменились");
+    ok(s.data.schema===1,"схема баннеров изменилась");
+    await shot("01-old-project");
+    return baseOk?"кампания, фото, тексты, черновики, адаптивы и замены на месте; миграция повторяема":"(база недоступна) миграция повторяема";
+  });
+
+  await step("Переход баннеры ↔ галерея сохраняет контекст",async()=>{
+    await click('[data-action="slide"][data-value="december-peptides"]');
+    await page.locator('#preview-head [data-bind="ui.locale"]').selectOption("de");await wait(400);
+    await click('[data-action="device"][data-value="tablet"]');
+    await object("gallery");await frame("fr-facts");
+    await object("banners");
+    let s=await state();
+    ok(s.ui.id==="december-peptides"&&s.ui.locale==="de"&&s.ui.device==="tablet"&&s.ui.mode==="cm","контекст баннеров потерян");
+    await object("gallery");s=await state();
+    ok(s.ui.vs.frame==="fr-facts"&&s.ui.vs.screen==="frame","выбранный кадр серии потерян");
+    await page.locator('#vs-root [data-bind="ui.locale"]').selectOption("ru");await wait(600);
+    await object("banners");await click('[data-action="device"][data-value="desktop"]');
+    return "слайд, режим, локаль DE, Tablet и кадр 3 сохранены";
+  });
+
+  await step("Превью каталога: масштаб, опорная линия, соседи не меняются",async()=>{
+    await object("catalog");
+    const before=await page.locator(".vs-pcard img").evaluateAll(list=>list.map(i=>i.src));
+    await page.locator('[data-bind="vs.pack.height"]').fill("80");await page.locator('[data-bind="vs.pack.height"]').dispatchEvent("change");await wait(1200);
+    await page.locator('[data-bind="vs.pack.baseline"]').fill("14");await page.locator('[data-bind="vs.pack.baseline"]').dispatchEvent("change");await wait(1200);
+    const after=await page.locator(".vs-pcard img").evaluateAll(list=>list.map(i=>i.src));
+    const changed=after.map((src,i)=>src!==before[i]);
+    const cards=await page.locator(".vs-pcard").evaluateAll(list=>list.map(c=>c.dataset.value));
+    const idx=cards.indexOf("2200");
+    ok(changed[idx],"карточка 2200 не изменилась");
+    ok(changed.filter(Boolean).length===1,"изменились соседние карточки");
+    await approve("visual","Масштаб по сетке подходит");
+    await shot("02-catalog-grid");
+    for(const s of ["mobile","search","reco"]){await click(`[data-action="vs-surface"][data-value="${s}"]`,900);await shot("02-catalog-"+s);}
+    await click('[data-action="vs-surface"][data-value="grid"]',900);
+    return "изменилась только карточка 2200 из 8; принята версия для каталога; 4 поверхности";
+  });
+
+  await step("Фон кадра 3 меняет только фон",async()=>{
+    await object("gallery");await mode("cm");await frame("fr-facts","checks");
+    await approve("visual","Сцена подходит");await approve("text","Текст сверен с гайдом");
+    const h=()=>page.evaluate(()=>{const v=VS.state().data.vs;return {layers:VSModel.layerHashes(v,"fr-facts"),text:VSModel.textHash(v,"fr-facts","ru"),others:["fr-pack","fr-inside","fr-howto","fr-comp"].map(id=>VSModel.visualHash(v,id))};});
+    const a=await h();
+    await mode("lab");await click('[data-action="vs-tab"][data-value="variants"]',1200);
+    await click('[data-action="vs-variant"][data-value="var-oak"]',1500);
+    const b=await h();
+    ok(a.layers.background!==b.layers.background,"фон не изменился");
+    ok(a.layers.pack===b.layers.pack&&a.layers.substrate===b.layers.substrate,"изменились упаковка или подложка");
+    ok(a.text===b.text,"изменился текст");
+    ok(JSON.stringify(a.others)===JSON.stringify(b.others),"изменились другие кадры");
+    await mode("cm");await click('[data-action="vs-tab"][data-value="checks"]',900);
+    const s=await page.evaluate(()=>VSModel.frameState(VS.state().data.vs,"fr-facts","ru"));
+    ok(s.visual.status==="recheck"&&s.text.status==="approved","статусы после смены фона: "+s.visual.status+"/"+s.text.status);
+    await shot("03-facts-oak-recheck");
+    return "визуал → повторная проверка, согласование текста сохранено";
+  });
+
+  await step("Поле 8% при правиле 10% → «Сдвиньте текст вправо на 24 px»",async()=>{
+    await mode("lab");await click('[data-action="vs-tab"][data-value="layers"]',900);
+    if(await page.locator('[data-action="vs-unlock"][data-value="fr-facts:ru"]').count())await click('[data-action="vs-unlock"][data-value="fr-facts:ru"]',800);
+    await page.locator('[data-bind="vs.facts.x"]').fill("8");await page.locator('[data-bind="vs.facts.x"]').press("Tab");await wait(1200);
+    await click('[data-action="vs-tab"][data-value="checks"]',1000);
+    const text=await page.locator(".vs-checks").innerText();
+    ok(/Сдвиньте текст вправо на 24 px/.test(text),"нет ошибки поля: "+text.slice(0,200));
+    ok(await page.locator(".vs-fix").count()===1,"нет подсветки границы на холсте");
+    await shot("04-frame-margin-error");
+    await click('[data-action="vs-tab"][data-value="layers"]',800);
+    await page.locator('[data-bind="vs.facts.x"]').fill("10");await page.locator('[data-bind="vs.facts.x"]').press("Tab");await wait(1200);
+    await click('[data-action="vs-tab"][data-value="checks"]',1000);
+    const fixed=await page.locator(".vs-checks").innerText();
+    ok(!/Сдвиньте текст вправо/.test(fixed),"ошибка не исчезла");
+    return "ошибка и граница показаны, после исправления исчезают";
+  });
+
+  await step("Изменение текста после согласования → повторная проверка",async()=>{
+    await mode("cm");await frame("fr-facts","checks");
+    await approve("visual","Дуб подходит");
+    let s=await page.evaluate(()=>VSModel.frameState(VS.state().data.vs,"fr-facts","ru"));
+    ok(s.text.status==="recheck"||s.text.status==="approved","неожиданный статус текста "+s.text.status);
+    await approve("text","Поля исправлены");
+    await click('[data-action="vs-tab"][data-value="layers"]',900);
+    if(await page.locator('[data-action="vs-lock"][data-value="fr-facts:ru"]').count())await click('[data-action="vs-lock"][data-value="fr-facts:ru"]',800);
+    ok(await page.locator(".vs-locked").count()===1,"утверждённый текст не защищён");
+    await click('[data-action="vs-unlock"][data-value="fr-facts:ru"]',800);
+    const b=page.locator('[data-bind="vs.facts.bullet.2"]');await b.fill("Серебро и витамин C");await wait(900);
+    s=await page.evaluate(()=>VSModel.frameState(VS.state().data.vs,"fr-facts","ru"));
+    ok(s.text.status==="recheck","текст не отправлен на повторную проверку");
+    ok(s.visual.status==="approved","визуал сбросился при правке текста");
+    await click('[data-action="vs-screen"][data-value="series"]',1200);
+    const reasons=await page.locator(".vs-reasons").innerText();
+    ok(/3\. Факты: текст RU — Повторная проверка/.test(reasons),"экспорт не ждёт решения по тексту");
+    await frame("fr-facts","checks");await approve("text","Формулировка сверена");
+    return "текст RU → повторная проверка, визуал сохранён, экспорт ждёт решения";
+  });
+
+  await step("Сцена для баннера идёт без текста галереи",async()=>{
+    await object("banners");await mode("cm");
+    await click('[data-action="slide"][data-value="december-artichoke"]');await click('[data-action="tab"][data-value="layout"]');
+    if(await page.locator('[data-bind="ui.scope"]').inputValue()!=="common"){await page.locator('[data-bind="ui.scope"]').selectOption("common");await wait(300);}
+    const before=(await state()).data.records.find(r=>r.id==="december-artichoke").copy.ru;
+    await click('[data-action="vs-scene-pick"]',1500);
+    await shot("05-scene-picker");
+    ok(await page.locator('[data-action="vs-use-scene"][data-value="fr-howto"]').count()===0,"кадр инструкции доступен для промобаннера");
+    await click('[data-action="vs-use-scene"][data-value="fr-facts"]',300);
+    await page.waitForFunction(()=>{const s=VS.state(),r=s.data.records.find(x=>x.id==="december-artichoke");return String(r.common.photo).startsWith("vs-scene-");},null,{timeout:20000});await wait(1500);
+    const s=await state(),r=s.data.records.find(x=>x.id==="december-artichoke"),u=s.data.uploads[r.common.photo];
+    ok(u&&u.vs&&u.vs.noText&&u.vs.frame==="fr-facts","нет связи с кадром галереи: "+r.common.photo+" · "+JSON.stringify(u&&u.vs));
+    ok(JSON.stringify(r.copy.ru)===JSON.stringify({...before,alt:r.copy.ru.alt}),"поля оффера изменились");
+    ok(r.overrides.desktop.preset==="B"&&["A","C"].includes(r.overrides.mobile.preset),"не собраны B Desktop и A/C Mobile");
+    await click('[data-action="device"][data-value="desktop"]',1800);await shot("06-banner-desktop-B");
+    const nd=await page.locator(".review-metrics").first().innerText();
+    await click('[data-action="device"][data-value="tablet"]',1800);await shot("06-banner-tablet");
+    const nt=await page.locator(".review-metrics").first().innerText();
+    await page.locator('[data-bind="ui.width"]').fill("1100");await page.locator('[data-bind="ui.width"]').press("Enter");await wait(1500);
+    const nw=await page.locator(".review-metrics").first().innerText();await shot("06-banner-1100");
+    await click('[data-action="device"][data-value="mobile"]',1800);await shot("06-banner-mobile-A");
+    const nm=await page.locator(".review-metrics").first().innerText();
+    ok(/без текста PDP/.test(nd+nm),"нет пометки о сцене без текста");
+    ok(await page.locator("#stage .offer-cta").count()===1,"CTA баннера пропал");
+    return [nd,nt,nw,nm].map(t=>t.split("\n").filter(l=>/упаковка|Оффер|расширение/i.test(l)).join(" / ")).join(" | ");
+  });
+
+  await step("Кадрирование Mobile: отмена, применение, перезагрузка",async()=>{
+    const style=()=>page.locator('#stage [data-view="cm"] .creative-img').getAttribute("style");
+    const s0=await style();
+    await click('[data-action="crop-start"]',900);
+    await page.locator("[data-crop-zoom]").fill("150");await page.locator("[data-crop-zoom]").dispatchEvent("input");await wait(400);
+    await page.locator("body").press("ArrowRight");await page.locator("body").press("ArrowDown");await wait(500);
+    ok((await style())!==s0,"кадр не изменился при сдвиге");
+    await page.keyboard.press("Escape");await wait(800);
+    ok((await style())===s0,"отмена не вернула исходный вид");
+    await click('[data-action="crop-start"]',900);
+    await page.locator("[data-crop-zoom]").fill("150");await page.locator("[data-crop-zoom]").dispatchEvent("input");await wait(300);
+    const box=await page.locator(".crop-frame").boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height*.8);await page.mouse.down();await page.mouse.move(box.x+box.width/2-40,box.y+box.height*.8-30,{steps:6});await page.mouse.up();await wait(600);
+    await shot("07-crop-mobile");
+    await click('[data-action="crop-apply"]',1000);
+    let s=await state();const r=s.data.records.find(x=>x.id==="december-artichoke");
+    ok(r.overrides.mobile.crop&&r.overrides.mobile.crop.zoom===1.5,"кадр Mobile не сохранён");
+    ok(!r.overrides.desktop.crop&&!r.overrides.tablet.crop&&!r.common.crop,"затронуты Desktop или Tablet");
+    await save();await page.reload();await wait(1600);
+    s=await state();ok(s.data.records.find(x=>x.id==="december-artichoke").overrides.mobile.crop,"кадр не пережил перезагрузку");
+    ok(/scale\(1\.5\)/.test(await style()),"после перезагрузки кадр не применён");
+    return "Esc вернул вид; замена Mobile ×1.5 пережила перезагрузку; Desktop/Tablet без изменений";
+  });
+
+  await step("Общий кадр и индивидуальный сброс",async()=>{
+    await click('[data-action="device"][data-value="desktop"]',1500);
+    await click('[data-action="crop-start"]',900);
+    for(let i=0;i<4;i++)await page.locator("body").press("Shift+ArrowDown");await wait(400);
+    await click('[data-action="crop-common"]',1200);
+    let s=await state(),r=s.data.records.find(x=>x.id==="december-artichoke");
+    ok(r.common.crop&&r.overrides.mobile.crop,"общий кадр перезаписал индивидуальный");
+    const m=await page.evaluate(()=>{const r=VS.state().data.records.find(x=>x.id==="december-artichoke");return PromoModel.layout(r,"mobile").crop;});
+    ok(m.zoom===1.5,"Mobile не сохранил свой кадр до сброса");
+    await click('[data-action="device"][data-value="mobile"]',1500);
+    await click('[data-action="crop-revert-device"]',1200);
+    s=await state();r=s.data.records.find(x=>x.id==="december-artichoke");
+    const m2=await page.evaluate(()=>{const r=VS.state().data.records.find(x=>x.id==="december-artichoke");return PromoModel.layout(r,"mobile").crop;});
+    ok(!r.overrides.mobile.crop&&JSON.stringify(m2)===JSON.stringify(r.common.crop),"после сброса Mobile не показывает общий кадр");
+    await shot("08-crop-common");
+    return "свой кадр Mobile сохранён до сброса, после сброса — общий";
+  });
+
+  await step("Новая версия упаковки: зависимые материалы, принятые версии без изменений",async()=>{
+    await click('[data-action="vs-library"]',1200);
+    await click('[data-action="vs-demo-v2"]',1500);
+    const text=await page.locator(".vs-library").innerText();
+    const pending=(text.match(/Источник обновлён/g)||[]).length;
+    ok(pending>=3,"зависимые материалы не показаны: "+pending);
+    let s=await state();
+    ok(s.data.vs.packshot.source.version==="v1","черновик изменился без явного выбора");
+    await shot("09-library-v2",page);
+    await click('[data-action="vs-apply-all"]',300);
+    await page.waitForFunction(()=>/Применено к/.test(document.querySelector("#status")?.textContent||""),null,{timeout:15000});
+    s=await state();
+    ok(s.data.vs.packshot.source.version==="v2"&&s.data.vs.frames["fr-facts"].pack.version==="v2","v2 не применена");
+    const accepted=await page.evaluate(()=>VSModel.acceptedPackshot(VS.state().data.vs).source.version);
+    ok(accepted==="v1","принятая карточка каталога изменилась");
+    await click('[data-action="close"]',500);
+    await object("catalog");await click('[data-action="vs-catview"][data-value="diff"]',1800);await shot("09-catalog-before-after");
+    const dec=await page.evaluate(()=>VSModel.decisionState(VS.state().data.vs,"catalog:2200","visual",VSModel.catalogHash(VS.state().data.vs)).status);
+    ok(dec==="recheck","карточка не отправлена на повторную проверку");
+    await approve("visual","Новая упаковка принята");
+    await click('[data-action="vs-catview"][data-value="draft"]',600);
+    return `зависимых использований: ${pending}; принятая v1 → v2 только после «Применить» и решения`;
+  });
+
+  await step("A/B/C на одинаковом содержимом и длинный перевод",async()=>{
+    await object("banners");
+    await click('[data-action="slide"][data-value="december-para"]');
+    await page.locator('#preview-head [data-bind="ui.locale"]').selectOption("de");await wait(500);
+    const out=[];
+    for(const d of ["desktop","mobile"]){
+      await click(`[data-action="device"][data-value="${d}"]`,900);
+      for(const p of ["A","B","C"]){
+        await click(`[data-action="preset"][data-value="${p}"]`,1200);
+        const has=await page.evaluate(()=>({warn:!!document.querySelector("#stage .banner-warning"),cta:!!document.querySelector("#stage .offer-cta"),dots:document.querySelectorAll("#stage .carousel-pagination button").length,overflow:!!document.querySelector("#stage [data-overflow]")}));
+        ok(has.warn&&has.cta&&has.dots>1,`${d} ${p}: нет предупреждения, CTA или пагинации`);
+        out.push(`${d} ${p}${has.overflow?" (переполнение)":""}`);
+        await shot(`10-abc-${d}-${p}-de`);
+      }
+    }
+    await click('[data-action="preset"][data-value="A"]',600);
+    await page.locator('#preview-head [data-bind="ui.locale"]').selectOption("ru");await wait(500);
+    await click('[data-action="device"][data-value="desktop"]',600);
+    await object("gallery");await page.locator('#vs-root [data-bind="ui.locale"]').selectOption("de");await wait(1200);
+    await frame("fr-facts","checks");
+    const de=await page.locator(".vs-checks").innerText();await shot("10-gallery-de");
+    await page.locator('#vs-root [data-bind="ui.locale"]').selectOption("ru");await wait(900);
+    return out.join(", ")+" · галерея DE: "+de.split("\n").filter(l=>/поле|Пунктов|Слов|alt/i.test(l)).slice(0,3).join(" / ");
+  });
+
+  let zipPath="";
+  await step("Неполный комплект блокируется, затем ZIP с манифестом",async()=>{
+    await object("gallery");await mode("cm");
+    await click('[data-action="vs-screen"][data-value="series"]',1200);
+    await click('[data-action="vs-zip"]',2500);
+    const blocked=await page.locator(".vs-reasons li").count();
+    ok(blocked>0,"экспорт не заблокирован");
+    await shot("11-export-blocked");
+    for(const id of ["fr-pack","fr-inside","fr-facts","fr-howto","fr-comp"]){
+      await frame(id,"checks");
+      const errors=await page.locator(".vs-checks .lv-error").allInnerTexts();
+      if(errors.some(t=>/Контраст/.test(t))){await click('[data-action="vs-tab"][data-value="layers"]',700);await page.locator('[data-bind="vs.facts.substrate"]').check();await wait(1000);await click('[data-action="vs-tab"][data-value="checks"]',800);}
+      await approve("visual","Готово к выпуску");
+      if(await page.locator('[data-action="vs-approve"][data-value*="|text|"]').count())await approve("text","Сверено");
+      if(await page.locator('[data-action="vs-approve"][data-value*="|data|"]').count()){await page.locator('[data-bind="vs.role"]').selectOption("owner");await wait(500);await approve("data","Данные подтверждены владельцем (демо)");await page.locator('[data-bind="vs.role"]').selectOption("art");await wait(500);}
+    }
+    await click('[data-action="vs-screen"][data-value="series"]',1500);
+    await page.locator('[data-bind="vs.role"]').selectOption("cm");await wait(500);
+    await approve("set","Порядок и состав подтверждены");
+    const left=await page.locator(".vs-reasons li").allInnerTexts();
+    ok(left.length===0,"остались блокировки: "+left.join("; "));
+    await click('[data-action="vs-check-files"]',100);
+    await page.waitForSelector(".vs-files",{timeout:60000});await wait(500);
+    await shot("11-export-checked");
+    const dl=page.waitForEvent("download",{timeout:90000});
+    await click('[data-action="vs-zip"]',100);
+    const d=await dl;zipPath=path.join(OUT,await d.suggestedFilename());await d.saveAs(zipPath);await wait(800);
+    await shot("11-export-done");
+    return `блокировок до согласования: ${blocked}; ZIP: ${path.basename(zipPath)}`;
+  });
+
+  await step("ZIP: порядок, размеры, вес и manifest.json",async()=>{
+    ok(zipPath&&fs.existsSync(zipPath),"ZIP не сохранён");
+    const buf=fs.readFileSync(zipPath),entries=[];let o=0;
+    while(buf.readUInt32LE(o)===0x04034b50){const size=buf.readUInt32LE(o+18),n=buf.readUInt16LE(o+26),e=buf.readUInt16LE(o+28),name=buf.slice(o+30,o+30+n).toString();entries.push({name,data:buf.slice(o+30+n+e,o+30+n+e+size)});o+=30+n+e+size;}
+    const manifest=JSON.parse(entries.find(e=>e.name==="manifest.json").data.toString());
+    const order=manifest.frames.map(f=>f.frameId);
+    ok(JSON.stringify(order)===JSON.stringify(["fr-pack","fr-inside","fr-facts","fr-howto","fr-comp"]),"порядок кадров "+order);
+    const pngSize=b=>[b.readUInt32BE(16),b.readUInt32BE(20)];
+    const webpSize=b=>{const t=b.toString("ascii",12,16);if(t==="VP8 ")return [b.readUInt16LE(26)&0x3fff,b.readUInt16LE(28)&0x3fff];if(t==="VP8L"){const v=b.readUInt32LE(21);return [(v&0x3fff)+1,((v>>14)&0x3fff)+1];}return [1+b.readUIntLE(24,3),1+b.readUIntLE(27,3)];};
+    const rows=[];
+    for(const f of manifest.frames){
+      const m=entries.find(e=>e.name===f.files.master.name),w=entries.find(e=>e.name===f.files.web.name);
+      ok(m&&w,"нет файла кадра "+f.frameId);
+      const [mw,mh]=pngSize(m.data),[ww,wh]=webpSize(w.data);
+      ok(mw===2000&&mh===2000,"мастер не 2000²: "+mw+"×"+mh);ok(ww===1200&&wh===1200,"веб не 1200²: "+ww+"×"+wh);
+      ok(w.data.length<=400*1024,"веб больше 400 КБ: "+w.data.length);
+      ok(m.data.length===f.files.master.bytes&&w.data.length===f.files.web.bytes,"вес в манифесте не совпадает с файлом");
+      rows.push(`${f.order}. ${f.title}: PNG ${Math.round(m.data.length/1024)} КБ · WebP ${Math.round(w.data.length/1024)} КБ`);
+    }
+    ok(manifest.sku==="2200"&&manifest.dataVersion&&manifest.series.guideVersion&&manifest.approval.set.status==="approved","манифест неполный");
+    fs.writeFileSync(path.join(OUT,"manifest.json"),JSON.stringify(manifest,null,2));
+    return rows.join("; ");
+  });
+
+  await step("Баннер PNG сохраняется",async()=>{
+    await object("banners");await click('[data-action="slide"][data-value="december-artichoke"]');await click('[data-action="device"][data-value="desktop"]',1500);
+    const dl=page.waitForEvent("download",{timeout:30000});await click('[data-action="export-png"]',100);
+    const d=await dl,p=path.join(OUT,await d.suggestedFilename());await d.saveAs(p);
+    const b=fs.readFileSync(p);ok(b.readUInt32BE(0)===0x89504e47,"не PNG");
+    return `${path.basename(p)} · ${b.readUInt32BE(16)}×${b.readUInt32BE(20)} · ${Math.round(b.length/1024)} КБ`;
+  });
+
+  await step("Мобильная серия и редактор кадра для отчёта",async()=>{
+    await object("gallery");await click('[data-action="vs-screen"][data-value="series"]',1000);
+    await click('[data-action="vs-view"][data-value="mobile"]',2000);await shot("12-mobile-series");
+    await click('[data-action="vs-mobile-go"][data-value="2"]',1200);await shot("12-mobile-series-facts");
+    await click('[data-action="vs-view"][data-value="desktop"]',1500);await shot("12-pdp-desktop");
+    await click('[data-action="vs-view"][data-value="frames"]',800);
+    await mode("lab");await frame("fr-facts","variants");await wait(1200);await shot("13-frame-editor-variants");
+    await click('[data-action="vs-compare"][data-value="side"]',1500);await shot("13-frame-side-by-side");
+    await click('[data-action="vs-compare"][data-value="frame"]',500);
+    await click('[data-action="vs-tab"][data-value="layers"]',900);await shot("13-frame-layers");
+    await mode("cm");
+    return "скриншоты сохранены";
+  });
+
+  await step("Конфликт двух вкладок",async()=>{
+    await save();
+    const a=page,b=await ctx.newPage();await b.goto(URL_);await b.waitForFunction(()=>window.VS&&document.querySelector("#appbar .topbar"));await wait(1000);
+    await a.bringToFront();await a.locator('[data-action="object"][data-value="banners"]').click();await wait(500);
+    await a.locator('[data-action="tab"][data-value="copy"]').click();await a.locator('[data-bind="copy.title"]').fill("Вкладка A");await wait(200);
+    await a.locator('[data-action="save"]').click();await wait(900);
+    await b.bringToFront();await b.locator('[data-action="object"][data-value="banners"]').click();await wait(500);
+    await b.locator('[data-action="tab"][data-value="copy"]').click();await b.locator('[data-bind="copy.title"]').fill("Вкладка B");await wait(200);
+    await b.locator('[data-action="save"]').click();await wait(900);
+    const t=await b.locator("#status").textContent();
+    ok(/В другой вкладке сохранена более новая версия/.test(t),"нет предупреждения о конфликте: "+t);
+    await shot("14-two-tabs-conflict",b);
+    await b.reload();await wait(1300);
+    const title=await b.evaluate(()=>{const s=VS.state();return s.data.records.find(r=>r.id===s.ui.id).copy[s.ui.locale].title;});
+    ok(title==="Вкладка A","более новая версия недоступна: "+title);
+    await b.close();
+    return "устаревшая вкладка предупреждена, сохранена версия вкладки A";
+  });
+
+  await stop();await browser.close();
+  fs.writeFileSync(path.join(OUT,"results.json"),JSON.stringify(results,null,2));
+  const failed=results.filter(r=>!r.ok);
+  console.log(`\n${results.length-failed.length}/${results.length} проверок пройдено · ${OUT}`);
+  process.exitCode=failed.length?1:0;
+})().catch(async e=>{console.error(e);await stop();process.exitCode=1;});
