@@ -150,7 +150,7 @@
     add(pack.asset,pack.version,{kind:"frame",id:"fr-pack",label:"Галерея · кадр «Упаковка»"});
     const facts=vs.frames["fr-facts"],variant=D.factVariants.find(v=>v.id===facts.variant);
     if(variant)add(variant.asset,"v1",{kind:"frame",id:"fr-facts",label:"Галерея · кадр «Факты» · "+variant.label});
-    if(variant?.kind==="layers")add(facts.pack.asset,facts.pack.version,{kind:"frame",id:"fr-facts",label:"Галерея · кадр «Факты» · слой упаковки",layer:"pack"});
+    if(variant?.kind==="layers")add(facts.pack.asset,facts.pack.version,{kind:"frame",id:"fr-facts",label:"Галерея · кадр «Факты» · слой упаковки"},{layer:"pack"});
     add("a-ref-claims","v1",{kind:"reference",id:"fr-facts",label:"Эталон кадра «Факты»"});
     add("a-ref-composition","v1",{kind:"reference",id:"fr-comp",label:"Эталон кадра «Состав»"});
     for(const id of ["fr-inside","fr-howto"]){const s=vs.frames[id].source;add(s.asset,s.version,{kind:"frame",id,label:"Галерея · кадр «"+frameDef(id).title+"»"});}
