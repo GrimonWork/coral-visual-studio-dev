@@ -48,11 +48,21 @@
     const d=M.DEVICES[ui.device].name,over=r.overrides[ui.device],count=Object.keys(over).length;
     return `<div class="scope"><div class="scope-line">${icon("link",16)}${select("ui.scope",{common:"Общие настройки",device:"Только "+d},ui.scope,"Область изменений")}</div><p>${ui.scope==="common"?"Для Desktop, Tablet и Mobile":count?`${d} · своих значений: ${count}`:"Все значения наследуются"}${ui.scope==="device"&&count?btn("reset-device","Сбросить все",{cls:"small-link"}):""}</p></div>`;
   }
+  function cropControls(r,ui){
+    const photo=M.layout(r,ui.device).photo,own=Object.keys(M.DEVICES).filter(k=>Object.hasOwn(r.overrides[k],"crop"));
+    const common=r.common.crop?.src===photo?"задан вручную":r.common.crop?"сохранён для другого файла":"по фокусу";
+    const list=Object.entries(M.DEVICES).map(([k,d])=>`<span>${icon(k,14)} ${d.name}<b>${Object.hasOwn(r.overrides[k],"crop")?"свой":"общий"}</b></span>`).join("");
+    return `<div class="crop-controls">${btn("crop-start","Кадрировать",{cls:"outline",symbol:"expand",title:"Кадрировать фото · также двойной клик по фото"})}
+      ${Object.hasOwn(r.overrides[ui.device],"crop")?btn("crop-revert-device","Вернуть общий кадр",{cls:"small-link",symbol:"reset"}):""}</div>
+      <p class="micro">Общий кадр: ${common}. Двойной клик по фото тоже открывает кадрирование.</p><div class="inherit-summary">${list}</div>
+      ${own.length?btn("crop-reset-all","Сбросить индивидуальные кадры ("+own.length+")",{cls:"small-link",symbol:"trash"}):""}`;
+  }
   function layoutPanel(data,r,ui){
     const l=ui.scope==="common"?r.common:M.layout(r,ui.device),d=ui.device;
     const ready=l.format==="ready",key=ready?"ready_"+ui.locale:"photo",a=M.assetFor(data,l[key],d,l.preset,l.format);
     const thumb=M.assetFor(data,l.photo,"desktop","B","dynamic");
-    const photoBtn=`<button type="button" class="asset-btn" data-action="gallery">${a?`<img src="${h(a.src)}" alt="">`:icon("image",36)}<span><b>${h(a?.label||"Выбрать файл")}</b><small>${a?`${a.width} × ${a.height} px`:"Библиотека и загрузка"}</small></span>${icon("chevron",15)}</button>`;
+    const photoBtn=`<button type="button" class="asset-btn" data-action="gallery">${a?`<img src="${h(a.src)}" alt="">`:icon("image",36)}<span><b>${h(a?.label||"Выбрать файл")}</b><small>${a?`${a.width} × ${a.height} px`:"Библиотека и загрузка"}</small></span>${icon("chevron",15)}</button>`+
+      (!ready&&window.VS?`<div class="vs-from-gallery">${btn("vs-scene-pick","Из галереи товара",{cls:"outline",symbol:"stack"})}${data.uploads[l.photo]?.vs?`<span class="micro">Сцена кадра · версия ${h(data.uploads[l.photo].vs.hash)}</span>`:""}</div>`:"");
     const reset=k=>resetLink(k,r,ui);
     const format=block("Подача",`<div class="segment fill">${btn("format","Фото + оффер",{value:"dynamic",pressed:!ready})}${btn("format","Готовый креатив",{value:"ready",pressed:ready})}</div>`,reset("format"));
     const composition=ready?"":block("Композиция",cards(thumb?.src,l.preset)+`<p class="micro">Концепции на согласовании · ${M.VERSION}</p>`,reset("preset"));
@@ -63,7 +73,7 @@
     const baked=(label,key)=>toggle(label,"embedded."+key,Boolean(a)&&l[key+"_"+ui.locale]===l["ready_"+ui.locale])+(ui.scope==="device"&&Object.hasOwn(r.overrides[d],key+"_"+ui.locale)?reset(key+"_"+ui.locale):"");
     const checks=ready&&a?block("Текст внутри файла",(r.copy[ui.locale].restrictions?baked("Ограничения уже в файле","termsIn"):"")+(r.showWarning&&r.copy[ui.locale].warning?baked("Дисклеймер уже в файле","warningIn"):"")):"";
     const focus=ready?block("Действие на креативе",action,reset("readyCta")):
-      block("Кадрирование",select("layout.focus",{source:"Кадр из источника",start:"К началу кадра",center:"Фокус по центру",end:"К концу кадра"},l.focus,"Фокус кадра")+'<p class="micro" id="crop-note" hidden></p>',reset("focus"));
+      block("Кадрирование",select("layout.focus",{source:"Кадр из источника",start:"К началу кадра",center:"Фокус по центру",end:"К концу кадра"},l.focus,"Фокус кадра")+'<p class="micro" id="crop-note" hidden></p>'+cropControls(r,ui),reset("focus"));
     return scopeBlock(r,ui)+format+composition+media+focus+(ready&&(r.copy[ui.locale].restrictions||r.showWarning&&r.copy[ui.locale].warning)?checks:"")+`<div class="inherit-summary">${Object.entries(M.DEVICES).map(([k,d])=>`<span>${icon(k,14)} ${d.name}<b>${Object.keys(r.overrides[k]).length||"↳"}</b></span>`).join("")}</div>`;
   }
   function copyPanel(r,ui){

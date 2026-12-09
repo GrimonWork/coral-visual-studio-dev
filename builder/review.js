@@ -115,7 +115,7 @@
     if(!lab||!img?.naturalWidth)return messages;
     const im=media(banner,g,img);
     if(alpha&&small.length){const ratio=contrast(img,im,small,alpha,effect,framing);messages.push(`Оценка контраста мелкого текста ${ratio.toFixed(2)}:1${ratio<4.5?" · ниже 4,5:1. Смените позицию, кадр или композицию.":""}`);}
-    const list=regions[img.getAttribute("src").split("/").pop()]||[];
+    const list=regions[img.getAttribute("src").split("/").pop()]||window.VS?.regionsFor?.(img)||[];
     const issues=[],crop=g.get(".media-window")||g.get(".bg-photo");
     for(const [name,x,y,w,h] of list){const r=rect(im.x+x*im.w,im.y+y*im.h,w*im.w,h*im.h);
       if(safe)outline(banner,r,name,"subject");

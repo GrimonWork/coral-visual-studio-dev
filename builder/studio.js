@@ -6,6 +6,9 @@
   let data=M.initialData(),ui=M.initialUI(),revision=0,dirty=false,saving=false,changed=0,storageError="";
   let metrics=null,frame=0,toastTimer,modalState=null,returnFocus=null;
   let exporting=false;
+  // Banner cropping draft: lives only until «Применить», «Обновить общий кадр» or Esc.
+  let crop=null,cropHint="";
+  const VS=window.VS;
   const selected=()=>data.records.find(r=>r.id===ui.id);
   const selectedLayout=()=>ui.scope==="device"?M.layout(selected(),ui.device):selected().common;
   const lab=()=>ui.mode==="lab";
@@ -40,7 +43,7 @@
     put("#stage-tools",`<div class="stage-tools"><div class="devices" aria-label="Адаптив">${Object.entries(M.DEVICES).map(([k,d])=>btn("device",`<span>${d.name}</span>`,{symbol:k,value:k,pressed:ui.device===k,title:d.name})).join("")}</div>
       <label class="width-input">${icon("ruler",15)}<input aria-label="Ширина макета" data-bind="ui.width" type="number" min="320" max="1920" step="1" value="${ui.width}"><span>px</span></label>
       ${ui.expanded?btn("zoom",ui.actualSize?"Вписать":"1:1",{cls:"outline zoom-btn"}):""}</div>`+
-      (lab()?`<div class="comparison segment">${Object.entries(comparisons()).map(([k,l])=>btn("compare",l,{value:k,pressed:k===ui.compare})).join("")}${btn("safe","Safe zones",{pressed:!!ui.safe})}</div>`:""));
+      (crop?cropBar():"")+(lab()?`<div class="comparison segment">${Object.entries(comparisons()).map(([k,l])=>btn("compare",l,{value:k,pressed:k===ui.compare})).join("")}${btn("safe","Safe zones",{pressed:!!ui.safe})}</div>`:""));
   }
   function navigateControls(shown,r){
     const index=shown.findIndex(item=>item.id===r.id);
@@ -95,7 +98,10 @@
     if(focus==="left" || focus==="right")value=axis==="x"?(focus==="left"?"start":"end"):"center";
     control.value=(!axis && value!=="source")?"center":value;
     control.disabled=!img || !slot;
-    if(ui.scope==="common" && Object.hasOwn(selected().overrides[ui.device],"focus")){
+    const manual=cropState(selected(),ui.device);
+    if(manual.active)message="Действует ручной кадр"+(manual.own?" для "+M.DEVICES[ui.device].name:" (общий)")+". Фокус не применяется.";
+    else if(manual.stale)message="Ручной кадр сохранён для другого файла и не применяется.";
+    else if(ui.scope==="common" && Object.hasOwn(selected().overrides[ui.device],"focus")){
       message="В предпросмотре действует отдельная настройка фокуса для "+M.DEVICES[ui.device].name+".";
     }
     note.textContent=message;
@@ -118,6 +124,7 @@
   }
   function visibleCreative(r,active,view){
     const options=lab()&&active?{preset:ui.labPreset,format:"dynamic",draft:view!=="ref",reference:view==="ref",effect:variation(view)}:{};
+    if(crop&&active&&view==="cm")options.crop=crop;
     return creative(data,r,ui,options);
   }
   function fitCreative(article,record,view){
@@ -144,6 +151,7 @@
     }
   }
   function refreshStage(){
+    if(ui.object!=="banners")return;
     cancelAnimationFrame(frame);frame=requestAnimationFrame(drawStage);
   }
   function drawStage(){
@@ -199,10 +207,14 @@
         const notes=PromoReview.diagnose(article,{effect,record:r,ui,safe:lab()&&ui.safe,lab:lab(),reference:view==="ref",framing:asset?.framing,viewportHeight:scale.querySelector(".slide-space").offsetHeight});
         const displayed=article.getBoundingClientRect();
         notes.unshift(`CSS ${article.offsetWidth} × ${article.offsetHeight} px · на экране ${Math.round(displayed.width)} × ${Math.round(displayed.height)} px · ${+(factor*100).toFixed(1)}%`);
+        const manual=cropState(r,ui.device);
+        if(view==="cm"&&manual.active)notes.push(`Ручной кадр · ${manual.own?"свой для "+M.DEVICES[ui.device].name:"общий"} · X ${Math.round(manual.crop.x*100)}% · Y ${Math.round(manual.crop.y*100)}% · ×${manual.crop.zoom.toFixed(2)}`);
+        if(VS&&(view==="cm"||view==="draft"))notes.push(...VS.bannerNotes(article,r,ui));
         report.replaceChildren(...notes.map(s=>{const p=document.createElement("p");p.textContent=s;return p;}));
       };
       inspect();
       const img=article.querySelector(".creative-img");if(img&&!img.complete)img.addEventListener("load",inspect,{once:true});
+      if(crop&&view==="cm")wireCrop(article,factor);
       const zone=scale.querySelector(".mobile .guard.blur,.mobile .guard.gradient");
       if(zone){
         const bounds=zone.getBoundingClientRect(),offer=scale.querySelector(".offer").getBoundingClientRect();
@@ -226,14 +238,21 @@
     renderHeights();
   }
   function render(){
+    const studio=ui.object!=="banners";
+    if(studio){ui.expanded=false;crop=null;}
     document.body.classList.toggle("expanded",ui.expanded);
     for(const selector of ["#appbar",".page-heading","#playlist","#heights","#inspector"]){
       $(selector).inert=ui.expanded;
     }
-    renderHeader();renderPreviewTools();renderDeck();renderInspector();refreshStage();
+    renderHeader();
+    if(VS)put("#page-heading",VS.headingHTML());
+    $("#banner-grid").hidden=studio;$("#vs-root").hidden=!studio;
+    if(studio){VS.render();return;}
+    renderPreviewTools();renderDeck();renderInspector();refreshStage();
   }
   function changeSlide(id){
     if(!data.records.some(r=>r.id===id))return;
+    crop=null;
     ui.id=id;ui.labPreset=M.layout(selected(),ui.device).preset;
     render();
   }
@@ -401,11 +420,98 @@
     }catch(error){toast(error.message || "Не удалось скачать PNG.");}
     finally{exporting=false;renderPreviewTools();}
   }
+  /* ---------- manual crop: shared by A/C (background window) and B (photo block) ---------- */
+  function cropState(record,device){
+    const l=M.layout(record,device),c=l.crop;
+    const active=l.format==="dynamic"&&!!c&&c.src===l.photo;
+    return {active,crop:c,own:Object.hasOwn(record.overrides[device],"crop"),stale:!!c&&c.src!==l.photo};
+  }
+  function cropSource(key){return data.uploads[key]?.vs?.hash||(data.uploads[key]?"upload":"library");}
+  function cropBar(){
+    const d=M.DEVICES[ui.device].name,r=selected(),own=Object.hasOwn(r.overrides[ui.device],"crop");
+    return `<div class="crop-bar" role="group" aria-label="Кадрирование"><b>${icon("expand",15)} Кадрирование · ${d}</b>
+      <label class="crop-zoom">Масштаб <input type="range" min="100" max="300" step="5" value="${Math.round(crop.zoom*100)}" data-crop-zoom aria-label="Масштаб фото"><output>${Math.round(crop.zoom*100)}%</output></label>
+      ${btn("crop-apply","Применить для "+d,{cls:"primary"})}${btn("crop-common","Обновить общий кадр",{cls:"outline"})}${btn("crop-revert","Вернуть общий кадр",{cls:"outline",disabled:!own})}${btn("crop-cancel","Отмена · Esc",{cls:"plain"})}
+      <span class="crop-hint" id="crop-hint" role="status">${h(cropHint||"Перетащите фото мышью или пальцем. Стрелки — точный сдвиг, Shift — крупный.")}</span></div>`;
+  }
+  function cropRange(img){
+    const W=img.naturalWidth,H=img.naturalHeight,ew=img.offsetWidth,eh=img.offsetHeight;
+    if(!W||!H)return {rx:0,ry:0};
+    const s=Math.max(ew/W,eh/H);
+    return {rx:W*s*crop.zoom-ew,ry:H*s*crop.zoom-eh};
+  }
+  function setHint(text){cropHint=text;const el=$("#crop-hint");if(el)el.textContent=text||"Перетащите фото мышью или пальцем. Стрелки — точный сдвиг, Shift — крупный.";}
+  function styleCrop(img){
+    const pos=`${(crop.x*100).toFixed(2)}% ${(crop.y*100).toFixed(2)}%`;
+    img.style.objectPosition=pos;img.style.transformOrigin=pos;img.style.transform=crop.zoom>1?`scale(${crop.zoom})`:"";
+  }
+  function cropImage(){return $('#stage [data-view="cm"] .creative-img');}
+  function wireCrop(article,factor){
+    const slot=article.querySelector(".split-photo,.media-window"),img=article.querySelector(".creative-img");
+    if(!slot||!img)return;
+    const frameEl=document.createElement("div");frameEl.className="crop-frame";frameEl.setAttribute("aria-hidden","true");slot.append(frameEl);
+    frameEl.addEventListener("pointerdown",event=>{
+      event.preventDefault();frameEl.setPointerCapture(event.pointerId);frameEl.classList.add("dragging");
+      const start={x:event.clientX,y:event.clientY,cx:crop.x,cy:crop.y};
+      const move=ev=>{
+        const {rx,ry}=cropRange(img),dx=(ev.clientX-start.x)/factor,dy=(ev.clientY-start.y)/factor;
+        if(rx>.5)crop.x=Math.max(0,Math.min(1,start.cx-dx/rx));
+        if(ry>.5)crop.y=Math.max(0,Math.min(1,start.cy-dy/ry));
+        setHint((rx<=.5&&Math.abs(dx)>3)||(ry<=.5&&Math.abs(dy)>3)?"Для сдвига увеличьте фото":"");
+        styleCrop(img);
+      };
+      const up=()=>{frameEl.removeEventListener("pointermove",move);frameEl.classList.remove("dragging");refreshStage();};
+      frameEl.addEventListener("pointermove",move);frameEl.addEventListener("pointerup",up,{once:true});frameEl.addEventListener("pointercancel",up,{once:true});
+    });
+  }
+  function nudgeCrop(dx,dy){
+    const img=cropImage();if(!img)return;
+    const {rx,ry}=cropRange(img);
+    if((dx&&rx<=.5)||(dy&&ry<=.5)){setHint("Для сдвига увеличьте фото");return;}
+    crop.x=Math.max(0,Math.min(1,crop.x+dx));crop.y=Math.max(0,Math.min(1,crop.y+dy));setHint("");styleCrop(img);refreshStage();
+  }
+  function setCropZoom(zoom){
+    if(!crop)return;crop.zoom=Math.max(1,Math.min(3,zoom));
+    const out=$(".crop-zoom output");if(out)out.textContent=Math.round(crop.zoom*100)+"%";
+    const img=cropImage();if(img){styleCrop(img);setHint("");}
+    clearTimeout(cropZoomTimer);cropZoomTimer=setTimeout(refreshStage,200);
+  }
+  let cropZoomTimer=0;
+  function cropAction(action){
+    const r=selected(),d=ui.device,name=M.DEVICES[d].name;
+    if(action==="crop-start"){
+      if(lab()){toast("Кадрирование выполняется в Content Manager.");return;}
+      const l=r&&M.layout(r,d);
+      if(!l||l.format!=="dynamic"||!l.photo){toast("Кадрирование доступно для подачи «Фото + оффер» с выбранным фото.");return;}
+      const state=cropState(r,d),from={start:[.2,.2],end:[.8,.8]}[l.focus]||[.5,.5];
+      crop=state.active?{...state.crop}:{x:from[0],y:from[1],zoom:1,src:l.photo};
+      cropHint="";render();$('[data-crop-zoom]')?.focus({preventScroll:true});return;
+    }
+    if(action==="crop-reset-all"){
+      const devices=Object.keys(M.DEVICES).filter(k=>Object.hasOwn(r.overrides[k],"crop"));
+      dialogContent("Сбросить индивидуальные кадры?",`<p class="dialog-intro">Свои кадры будут удалены для: <b>${devices.map(k=>M.DEVICES[k].name).join(", ")}</b>. Эти адаптивы покажут общий кадр.</p><div class="dialog-buttons">${btn("close","Оставить",{cls:"outline"})}${btn("crop-reset-confirm","Сбросить ("+devices.length+")",{cls:"danger"})}</div>`);return;
+    }
+    if(action==="crop-reset-confirm"){for(const k of Object.keys(M.DEVICES))delete r.overrides[k].crop;closeDialog();mutation();toast("Индивидуальные кадры сброшены. Показывается общий кадр.");return;}
+    if(action==="crop-revert-device"){delete r.overrides[d].crop;mutation();toast(name+" снова показывает общий кадр.");return;}
+    if(!crop)return;
+    const value={x:+crop.x.toFixed(4),y:+crop.y.toFixed(4),zoom:+crop.zoom.toFixed(3),src:crop.src,version:cropSource(crop.src)};
+    if(action==="crop-cancel"){crop=null;cropHint="";render();toast("Кадрирование отменено.");return;}
+    if(action==="crop-apply"){r.overrides[d].crop=value;crop=null;mutation();toast(`Кадр сохранён только для ${name}. Остальные адаптивы не изменились.`);return;}
+    if(action==="crop-common"){
+      r.common.crop=value;crop=null;
+      const own=Object.keys(M.DEVICES).filter(k=>Object.hasOwn(r.overrides[k],"crop")).map(k=>M.DEVICES[k].name);
+      mutation();toast("Общий кадр обновлён."+(own.length?" Свои кадры сохранены: "+own.join(", ")+".":""));return;
+    }
+    if(action==="crop-revert"){delete r.overrides[d].crop;crop=null;mutation();toast(name+" снова показывает общий кадр.");}
+  }
   function handleAction(action,value,id){
     const r=selected();
+    if(VS&&action.startsWith("vs-")){void VS.handle(action,value);return;}
+    if(action.startsWith("crop-")){cropAction(action);return;}
     switch(action){
+      case "object": if(ui.object!==value){ui.object=value;crop=null;}closeDialog();render();break;
       case "mode": if(ui.mode!==value){ui.mode=value;ui.compare="draft";if(r)ui.labPreset=M.layout(r,ui.device).preset;}render();break;
-      case "device": ui.device=value;ui.width=M.DEVICES[value].width;if(r)ui.labPreset=M.layout(r,value).preset;render();break;
+      case "device": crop=null;ui.device=value;ui.width=M.DEVICES[value].width;if(r)ui.labPreset=M.layout(r,value).preset;render();break;
       case "expand": ui.expanded=!ui.expanded;ui.actualSize=false;render();$('[data-action="expand"]').focus({preventScroll:true});break;
       case "zoom": ui.actualSize=!ui.actualSize;refreshStage();break;
       case "tab": ui.tab=value;renderInspector();updateFocusControl($('#stage [data-view="cm"] .banner'));checkTargetUI();break;
@@ -469,6 +575,7 @@
       value=Number(value);
     }
     const r=selected();
+    if(area==="vs"){VS.bind(input,live);return;}
     if(name==="ui.width"){if(!live)setWidth(value);return;}
     if(area==="ui"){
       if(key==="date"&&!value)return;
@@ -514,15 +621,22 @@
   document.addEventListener("input",event=>{
     const el=event.target;
     if(el.matches('textarea,input[type="text"],input[type="url"],input[type="range"],input[type="color"]')&&el.dataset.bind)bind(el,true);
+    if(el.dataset.cropZoom!==undefined)setCropZoom(Number(el.value)/100);
   });
   document.addEventListener("change",event=>{
     const el=event.target;
     if(el.dataset.bind==="hex.color"||el.type==="color"){bind(el,false);return;}
     if(el.id==="upload"){void upload(el.files[0]);return;}
+    if(el.dataset.vsUpload!==undefined){void VS.upload(el);return;}
     if(el.matches('textarea,input[type="text"],input[type="url"],input[type="color"]'))return;
     if(el.dataset.bind)bind(el,false);
   });
   document.addEventListener("keydown",event=>{
+    if(crop&&!$("#dialog").open){
+      if(event.key==="Escape"){event.preventDefault();cropAction("crop-cancel");return;}
+      const step=event.shiftKey?.1:.02,moves={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]};
+      if(moves[event.key]&&!event.target.matches("input,select,textarea")){event.preventDefault();nudgeCrop(...moves[event.key]);return;}
+    }
     if(event.key==="Escape"&&ui.expanded&&!$("#dialog").open){ui.expanded=false;ui.actualSize=false;render();$('[data-action="expand"]')?.focus();}
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="s"){event.preventDefault();void persist();}
   });
@@ -531,12 +645,24 @@
   let lastWidth=0;
   new ResizeObserver(entries=>{const width=entries[0].contentRect.width;if(width!==lastWidth){lastWidth=width;refreshStage();}}).observe($("#stage"));
   document.fonts.addEventListener("loadingdone",refreshStage);
+  document.addEventListener("dblclick",event=>{
+    const img=event.target.closest('#stage [data-view="cm"] .creative-img, #stage [data-view="cm"] .crop-frame');
+    if(img&&!lab()&&!crop)cropAction("crop-start");
+  });
   document.querySelectorAll("[data-icon]").forEach(el=>el.innerHTML=icon(el.dataset.icon));
   async function boot(){
     try{const saved=await M.restore();if(saved?.data?.schema===1){data=M.readSavedProject(saved);ui={...ui,...saved.ui,expanded:false,actualSize:false};revision=saved.revision;}}
     catch{storageError="Локальное хранилище недоступно. Сохранение потребует разрешения браузера.";}
+    if(VS){
+      // Visual Studio state is added to the project by a repeatable migration; the banner data is untouched.
+      VS.migrate(data);VS.ensureUI(ui);
+      try{const missing=await VS.hydrate(data);if(missing.length)storageError=`Не найдены файлы в хранилище браузера: ${missing.join(", ")}. Проект открыт без них.`;}
+      catch{storageError="Хранилище файлов недоступно. Проект открыт без загруженных изображений.";}
+    }
     selectInDeck();
     render();if(storageError)toast(storageError);
   }
+  if(VS)VS.attach({get data(){return data;},get ui(){return ui;},mark,render,toast,selected,closeDialog,
+    dialog:(title,content,wide)=>{dialogContent(title,content,wide);modalState="vs";}});
   void boot();
 })();

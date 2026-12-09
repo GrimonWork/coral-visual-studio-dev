@@ -59,10 +59,13 @@
     const alt=format==="ready"?(t.creativeAlt||asset?.alt||asset?.label||""):(t.alt||asset?.label||"");
     let position={start:"20% 20%",end:"80% 80%",left:"20% center",center:"center",right:"80% center",source:"center"}[common.focus]||"center";
     if(key==="mine"&&mobile&&preset==="A"&&common.focus==="source")position="center 64%";
-    const framing=format==="dynamic"&&common.focus==="source"?asset?.framing:null;
+    // Manual crop: position in shares of the available offset plus zoom. It applies only to the file it was made for.
+    const crop=format==="dynamic"?(options.crop||(common.crop?.src===key?common.crop:null)):null;
+    if(crop)position=`${(crop.x*100).toFixed(2)}% ${(crop.y*100).toFixed(2)}%`;
+    const framing=format==="dynamic"&&common.focus==="source"&&!crop?asset?.framing:null;
     if(framing?.splitY&&!mobile&&preset==="B")position=`center ${framing.splitY}%`;
     const fit=format==="ready" || (options.reference && framing && mobile && preset==="B") ? "contain" : "cover";
-    const img=asset?`<img class="creative-img" src="${escape(asset.src)}" alt="${escape(alt)}" width="${Number(asset.width)}" height="${Number(asset.height)}" style="object-position:${position};object-fit:${fit};background-color:${framing?.background||"transparent"}">`:"";
+    const img=asset?`<img class="creative-img" src="${escape(asset.src)}" alt="${escape(alt)}" width="${Number(asset.width)}" height="${Number(asset.height)}" style="object-position:${position};object-fit:${fit};background-color:${framing?.background||"transparent"}${crop&&crop.zoom>1?`;transform-origin:${position};transform:scale(${Number(crop.zoom)})`:""}">`:"";
     let photo=img||'<div class="missing-media">Выберите файл креатива</div>';
     if(framing?.panorama&&!mobile&&preset!=="B"){
       const frame=framing.panorama;

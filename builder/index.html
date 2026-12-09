@@ -9,26 +9,32 @@
   <link rel="stylesheet" href="studio.css">
   <link rel="stylesheet" href="banner.css">
   <link rel="stylesheet" href="coral-components.css">
+  <link rel="stylesheet" href="vs.css">
   <script defer src="assets/manifest.js"></script>
   <script defer src="model.js"></script>
   <script defer src="banner.js"></script>
   <script defer src="controls.js"></script>
   <script defer src="review.js"></script>
   <script defer src="assets/html-to-image.js"></script>
+  <script defer src="vs-data.js"></script>
+  <script defer src="vs-model.js"></script>
+  <script defer src="vs-render.js"></script>
+  <script defer src="vs-zip.js"></script>
+  <script defer src="vs-studio.js"></script>
   <script defer src="studio.js"></script>
 </head>
 <body>
   <a class="skip" href="#workspace">К рабочей области</a>
   <header id="appbar"></header>
   <main id="workspace" tabindex="-1">
-    <div class="page-heading">
+    <div class="page-heading" id="page-heading">
       <div>
         <div class="breadcrumbs">Интернет-магазин <span>/</span> Инструменты</div>
         <h1>Promo Banner Builder</h1>
       </div>
       <button type="button" class="plain source-button" data-action="sources"><span data-icon="book"></span> Источники</button>
     </div>
-    <div class="workspace-grid">
+    <div class="workspace-grid" id="banner-grid">
       <div class="workspace-main">
         <section class="panel preview" id="preview" aria-label="Предпросмотр карусели">
           <div id="preview-head"></div>
@@ -43,6 +49,7 @@
       </div>
       <aside class="panel" id="inspector" aria-label="Параметры выбранного слайда"></aside>
     </div>
+    <div id="vs-root" hidden></div>
   </main>
   <dialog id="dialog"><div id="dialog-inner"></div></dialog>
   <div id="status" role="status" aria-live="polite"></div>
