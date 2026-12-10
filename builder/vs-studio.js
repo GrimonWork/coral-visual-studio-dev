@@ -93,7 +93,7 @@
   function objectNames(){return lab()?{banners:"Баннеры",gallery:"Галерея товара",catalog:"Каталог"}:{banners:"Промобаннеры",gallery:"Галереи товаров",catalog:"Каталог"};}
   function headingHTML(){
     const names=objectNames(),o=ui().object;
-    const title=o==="banners"?"Promo Banner Builder":o==="gallery"?"Галерея товара · 2200":"Превью каталога · 2200";
+    const title=o==="banners"?"Promo Banner Builder":o==="gallery"?"Галерея товара · "+(figma()?.name||"2200"):"Превью каталога · 2200";
     return `<div><div class="breadcrumbs">Интернет-магазин <span>/</span> Инструменты <span>/</span> Coral Visual Studio · пилот</div><h1>${title}</h1></div>
       <div class="vs-heading-actions"><nav class="segment vs-objects" aria-label="Объект работы">${Object.entries(names).map(([k,v])=>btn("object",v,{value:k,pressed:o===k})).join("")}</nav>
       ${btn("vs-library","Медиатека",{symbol:"folder",cls:"plain source-button"})}${btn("vs-guides","Правила",{symbol:"book",cls:"plain source-button"})}${o==="banners"?btn("sources","Источники",{symbol:"book",cls:"plain source-button"}):""}</div>`;
@@ -120,7 +120,7 @@
     return true;
   }
   function afterRender(root){
-    if(root.querySelector("[data-pv-root]")){P.mount(root,pvCtx);void P.refreshAudit(pvCtx);}
+    if(root.querySelector("[data-pv-root]")){const ctx=curCtx();P.mount(root,ctx);void P.refreshAudit(ctx);}
   }
   /* What the buyer preview needs from the studio. It reads the series and pictures; it never writes data. */
   const pvCtx={
@@ -140,22 +140,49 @@
       catch(e){host.toast(e.message||"Не удалось подготовить файл.");}
     }
   };
+  /* ---------- ready-made series from Figma: five images, viewed as the buyer sees them ---------- */
+  const RS=D.readySeries||[];
+  const readyOf=id=>RS.find(x=>x.id===id)||null;
+  /* The series open in Design Lab when a Figma series is chosen in «Артикул»; otherwise null (series 2200). */
+  const figma=()=>lab()&&ui().object==="gallery"?readyOf(st().product):null;
+  const readyCtxs=new Map();
+  function readyCtx(r){
+    if(readyCtxs.has(r.id))return readyCtxs.get(r.id);
+    const fr=id=>r.frames.find(f=>f.id===id),first=r.frames[0].id;
+    const metric=id=>{const f=fr(id);if(!f)return null;return f.role==="pack"?{product:{...r.cover.productBox}}:f.role==="composition"?{lines:{...r.lines}}:{};};
+    const ctx={
+      st:()=>st(),order:()=>r.frames.map(f=>f.id),
+      def:id=>{const f=fr(id);return {title:f.title,role:f.role,text:f.text,method:"figma"};},
+      pic:(id,size,cls="")=>{const f=fr(id);return `<img class="${h(cls)}" src="${h(f.src)}" alt="${h(r.name+" · "+f.title)}" decoding="async" data-rs="${h(id)}">`;},
+      flush:()=>{},metrics:async id=>metric(id),metricsNow:metric,
+      /* The cover is framed by the package unless the designer chose otherwise. */
+      siteCrop:id=>vs().readyCrops?.[id]||(id===first?{mode:"auto"}:null),
+      edge:id=>id===first?r.cover.edge:null,
+      file:(id,i)=>`${String(i+1).padStart(2,"0")}_${fr(id).role}_${r.id}.webp`,
+      product:()=>({name:r.name,alt:"",sku:"",pack:r.pack,path:["Все продукты"],pathConfirmed:false,
+        source:"Название и форма выпуска — из макета Figma, артикул в макете не указан."}),
+      download(id,i){const a=document.createElement("a");a.href=fr(id).src;a.download=ctx.file(id,i);document.body.append(a);a.click();a.remove();}
+    };
+    readyCtxs.set(r.id,ctx);return ctx;
+  }
+  const curCtx=()=>{const r=figma();return r?readyCtx(r):pvCtx;};
+  const cropStore=()=>figma()?(vs().readyCrops??={}):(vs().siteCrops??={});
   const auditBlock=()=>block("Проверка по окнам",`<div class="pv-audit" data-pv-audit><p class="micro">Считаю видимую часть товара и размер текста…</p></div>`);
   /* Site framing of the cover: the first frame of the series in the 3:2 windows of the site. */
   const COVER_MODES={center:"По центру квадрата",auto:"Подобрать по товару",manual:"Вручную"};
   function coverBlock(edit){
-    const id=order()[0],def=V.frameDef(id),c=vs().siteCrops?.[id]||{mode:"center"},m=pvCtx.metricsNow(id),p=m?.product;
+    const ctx=curCtx(),id=ctx.order()[0],def=ctx.def(id),c=ctx.siteCrop(id)||{mode:"center"},m=ctx.metricsNow(id),p=m?.product;
     const win=(w,h,crop)=>P.windowOf(w,h,"cover",crop);
-    const before=p?P.productFit(p,win(708,472,null)):null,crop=P.cropOf(pvCtx,id),after=p&&crop?P.productFit(p,win(708,472,crop)):null;
+    const before=p?P.productFit(p,win(708,472,null)):null,crop=P.cropOf(ctx,id),after=p&&crop?P.productFit(p,win(708,472,crop)):null;
     const fmt=f=>`товар ${f.share>=.985?"виден целиком":"обрезан, видно "+Math.round(f.share*100)+"%"} · высота ${Math.round(f.height)} px · сверху ${Math.max(0,Math.round(f.above))} px · снизу ${Math.round(f.below)} px`;
-    const why=p?`Кадр квадратный. Товар занимает ${Math.round(p.y*100)}–${Math.round((p.y+p.height)*100)}% высоты${def.method==="template"?": широкий блок упаковок ограничен боковыми полями шаблона и стоит на опорной линии у нижнего края":""}. Окно 708 × 472 без своего кадра показывает 17–83% высоты квадрата.`:"Нет границ товара: подобрать кадр автоматически нельзя.";
+    const why=p?`Кадр квадратный. Товар занимает ${Math.round(p.y*100)}–${Math.round((p.y+p.height)*100)}% высоты${def.method==="template"?": широкий блок упаковок ограничен боковыми полями шаблона и стоит на опорной линии у нижнего края":""}. Окно 708 × 472 без своего кадра показывает 17–83% высоты квадрата.${crop&&crop.w>1?" Высокая упаковка не помещается в часть квадрата 3:2: обложка показывает кадр почти по всей высоте, а поля по бокам заполнены цветом фона кадра.":""}`:"Нет границ товара: подобрать кадр автоматически нельзя.";
     const manual=c.mode==="manual"?{zoom:Math.round((c.zoom||1)*100),pos:Math.round(c.pos??50)}:null;
     const modes=`<div class="segment fill" role="group" aria-label="Кадр обложки">${Object.entries(COVER_MODES).map(([k,v])=>btn("vs-cover-mode",v,{value:k,pressed:c.mode===k,disabled:!edit||(k!=="center"&&!p)})).join("")}</div>`;
-    return block("Обложка сайта · кадр 3:2",`<p class="micro"><b>${h(String(1).padStart(2,"0"))} ${h(def.title)}.</b> ${h(why)}</p>
+    return block("Обложка сайта · кадр 3:2",`<p class="micro"><b>01 ${h(def.title)}${figma()?" · "+h(figma().name):""}.</b> ${h(why)}</p>
       ${modes}
       ${manual&&edit?rangeInput("Масштаб","vs.cover.zoom",manual.zoom,100,160,"%")+rangeInput("По вертикали","vs.cover.pos",manual.pos,0,100,"%"):""}
       <ul class="vs-keeps pv-cover-fit">${before?`<li><b>По центру квадрата</b><small>${h(fmt(before))}</small></li>`:""}${after?`<li><b>${h(COVER_MODES[c.mode])}</b><small>${h(fmt(after))}</small></li>`:""}</ul>
-      <p class="micro">Действует только в окнах 3:2 сайта: обложка Desktop и Tablet 1024, слайд карусели Tablet 834 и Mobile. Квадратные плитки, раскрытый просмотр, приложение, сам кадр, его согласования и комплект экспорта не меняются.${edit?"":" Кадр задаёт дизайнер в Design Lab."}</p>`);
+      <p class="micro">Действует только в окнах 3:2 сайта: обложка Desktop и Tablet 1024, слайд карусели Tablet 834 и Mobile. Квадратные плитки, раскрытый просмотр, приложение${figma()?" и сам файл из Figma":", сам кадр, его согласования и комплект экспорта"} не меняются.${edit?"":" Кадр задаёт дизайнер в Design Lab."}</p>`);
   }
 
   /* ================= CATALOG ================= */
@@ -255,6 +282,7 @@
   function products(){
     const pack=V.latest(vs(),"a-pack");
     return [{id:"2200",name:D.product.name.ru,pack:D.product.pack.ru,sku:"2200",src:pack.src,ready:true},
+      ...RS.map(r=>({id:r.id,name:r.name,pack:r.pack,sku:"",src:r.frames[0].src,ready:true,figma:r})),
       ...D.neighbors.map(n=>({id:n.id,name:n.name,pack:"Демо-товар",sku:"",src:n.src,ready:false}))];
   }
   const activeProduct=()=>products().find(p=>p.id===st().product)||products()[0];
@@ -283,6 +311,10 @@
   }
   function stepCaption(){
     const s=st(),p=activeProduct(),f=s.frame,n=`кадр ${num(f)} из ${order().length} «${V.frameDef(f).title}»`;
+    if(p.figma)return {
+      article:["Исходные материалы",`${p.name} · готовая серия из Figma`,"Пять готовых кадров слева направо по холсту. Текст, инструкции и состав — внутри изображений."],
+      review:["Проверка",`${p.name} · серия глазами покупателя`,"Обложка и четыре следующих кадра на сайте (Desktop, Tablet, Mobile) и в приложении. Кадры из Figma не редактируются."]
+    }[s.step==="article"?"article":"review"];
     return {
       article:["Исходные материалы",p.ready?`${p.name} · артикул ${p.sku}`:p.name,"Начните с артикула. Из гайда подтянутся состав серии, задачи кадров и референсы."],
       storyboard:["Раскадровка",`${p.name} · пять кадров серии`,"Кадры в порядке показа. Выберите кадр, чтобы увидеть задачу и способ сборки."],
@@ -296,6 +328,9 @@
   function next(id){const i=order().indexOf(id);return order()[i+1]||null;}
   function stepFooter(checks){
     const s=st(),p=activeProduct(),f=s.frame,title=V.frameDef(f).title,sub=vs().submissions.at(-1);
+    if(p.figma)return s.step==="article"
+      ?controls(`Готовая серия из Figma · ${p.figma.frames.length} кадров · ${h(p.pack)}.`,btn("vs-step","Открыть превью покупателя",{value:"review",cls:"primary",symbol:"next"}))
+      :controls(`Серия «${h(p.name)}» только для просмотра. Серия «${h(D.product.name.ru)}», её черновики и решения не меняются.`,btn("vs-step","К выбору товара",{value:"article",cls:"outline",symbol:"prev"}));
     switch(s.step){
       case "article":return controls(p.ready?"Сценарий для одного товара · 5 кадров по шаблону PDP.":`Для «${h(p.name)}» нет фото артикула, гайда серии и данных. Нужен источник.`,btn("vs-step","Открыть серию",{value:"storyboard",cls:"primary",symbol:"next",disabled:!p.ready}));
       case "storyboard":return controls(`Выбран кадр ${num(f)} «${h(title)}» · ${h(METHOD[V.frameDef(f).method])}.`,btn("vs-frame",`Редактировать кадр «${h(title)}»`,{value:f,cls:"primary",symbol:"next"}));
@@ -330,15 +365,24 @@
 
   function articleStage(){
     const s=st(),q=s.q.trim().toLowerCase(),p=activeProduct(),match=x=>!q||(x.name+" "+x.sku).toLowerCase().includes(q),list=products();
-    const cards=list.map(x=>`<button type="button" class="vs-prod" data-action="vs-product" data-value="${h(x.id)}" data-search="${h((x.name+" "+x.sku).toLowerCase())}" aria-pressed="${x.id===p.id}" ${match(x)?"":"hidden"}><img src="${h(x.src)}" alt=""><span><b>${h(x.name)}</b><small>${x.sku?"Артикул "+h(x.sku):"Демо-товар · без артикула"}</small><small>${x.ready?"Материалы пилота":"Нет материалов"}</small></span></button>`).join("")+`<p class="micro vs-prods-empty" ${list.some(match)?"hidden":""}>Ничего не найдено. Попробуйте название или артикул 2200.</p>`;
+    const cards=list.map(x=>`<button type="button" class="vs-prod" data-action="vs-product" data-value="${h(x.id)}" data-search="${h((x.name+" "+x.sku).toLowerCase())}" aria-pressed="${x.id===p.id}" ${match(x)?"":"hidden"}><img src="${h(x.src)}" alt=""><span><b>${h(x.name)}</b><small>${x.sku?"Артикул "+h(x.sku):x.figma?"Артикул не указан":"Демо-товар · без артикула"}</small><small>${x.figma?"Figma · 5 готовых кадров":x.ready?"Материалы пилота":"Нет материалов"}</small></span></button>`).join("")+`<p class="micro vs-prods-empty" ${list.some(match)?"hidden":""}>Ничего не найдено. Попробуйте название или артикул 2200.</p>`;
     return `<div class="vs-article"><label class="vs-search"><span>Товар</span><input type="search" data-bind="vs.q" value="${h(s.q)}" placeholder="Название или артикул, например 2200" aria-label="Поиск товара по названию и артикулу"></label>
       <div class="vs-prods">${cards}</div>
-      <section class="vs-hero"><img src="${h(p.src)}" alt="${h(p.name)}"><div><span class="vs-kicker">${p.ready?"Выбранный артикул":"Просмотр"}</span><h3>${h(p.name)}</h3><p>${h(p.pack)}${p.sku?" · артикул "+h(p.sku):""}</p>
-        <p class="micro">${p.ready?"Галерея PDP · 5 кадров · "+h(src().series.guideVersion):"Демо-товар из сетки каталога. Для галереи нужны фото артикула, гайд серии и данные."}</p></div></section></div>`;
+      <section class="vs-hero"><img src="${h(p.src)}" alt="${h(p.name)}"${p.figma?` style="background:${h(p.figma.cover.edge[0])}"`:""}><div><span class="vs-kicker">${p.figma?"Готовая серия":p.ready?"Выбранный артикул":"Просмотр"}</span><h3>${h(p.name)}</h3><p>${h(p.pack)}${p.sku?" · артикул "+h(p.sku):""}</p>
+        <p class="micro">${p.figma?`Figma «${h(p.figma.figma.name)}» · ${h(p.figma.figma.page)} · 5 кадров 1200 × 1200 px`:p.ready?"Галерея PDP · 5 кадров · "+h(src().series.guideVersion):"Демо-товар из сетки каталога. Для галереи нужны фото артикула, гайд серии и данные."}</p></div></section>
+      ${p.figma?`<ol class="vs-rs-strip" aria-label="Кадры серии ${h(p.name)}">${p.figma.frames.map((f,i)=>`<li><button type="button" data-action="vs-rs-open" data-value="${i}" aria-label="Открыть кадр ${i+1} «${h(f.title)}» в превью покупателя"><img src="${h(f.src)}" alt=""><span class="slide-index">${String(i+1).padStart(2,"0")}</span></button><b>${h(f.title)}</b></li>`).join("")}</ol>`:""}</div>`;
+  }
+  function readySource(r){
+    return `<ul class="vs-keeps">${r.frames.map((f,i)=>`<li><b>${String(i+1).padStart(2,"0")} · ${h(f.title)}</b><small>Слой «${h(f.layer)}» · узел ${h(f.node)} · ${f.width} × ${f.height} px</small></li>`).join("")}</ul>
+      <p class="micro">Figma «${h(r.figma.name)}» · страница ${h(r.figma.page)} · секция ${h(r.section)}. Кадры взяты слева направо по холсту и выгружены в 2× (1200 px).</p>`;
   }
   function articleInspector(){
     const p=activeProduct(),pack=V.latest(vs(),"a-pack");
     const item=(t,d,ok)=>`<div class="vs-need ${ok?"":"missing"}"><b>${h(t)}</b><small>${d}</small>${ok?"":`<span class="vs-chip st-missing">Нужен источник</span>`}</div>`;
+    if(p.figma)return `<div class="panel-head inspector-head"><div class="head-label">${icon("folder",19)}<h2>Готовая серия</h2></div><span class="micro">Figma</span></div><div class="inspector-body">
+      ${block("Кадры серии",readySource(p.figma))}
+      ${block("Что внутри изображений",`<p class="micro">Текст, инструкции и состав уже входят в изображения. Их не нужно собирать из слоёв и данных артикула, поэтому шаги «Раскадровка», «Редактор», «Варианты» и «Экспорт» для этой серии закрыты.</p>`)}
+      ${block("Нужно уточнить",item("Артикул","В макетах не указан. На карточке товара показано «Артикул не указан».",false)+item("Категория каталога","Не указана. В хлебных крошках — «Все продукты».",false))}</div>`;
     const body=p.ready?item("Фото артикула",`${h(V.assetDef("a-pack").label)} · ${h(pack.id)} · ${pack.width} × ${pack.height} px · ${demo} подлинный исходник не загружен`,true)
       +item("Гайд по галерее",`${h(src().series.guideVersion)} · задачи пяти кадров, тексты RU/DE, профиль полей ${h(D.placements["pdp-gallery"].version)}`,true)
       +item("Визуальные референсы",`Эталоны «Факты» и «Состав» · ${h(V.assetDef("a-ref-claims").origin)}`,true)
@@ -379,7 +423,14 @@
       ${block("Что меняется",`<ul class="vs-keeps">${keeps.map(([a,b])=>`<li><b>${h(a)}</b><small>${h(b)}</small></li>`).join("")}</ul><p class="micro">${h(pick.origin)}. Генерация окружения через сервер — следующий этап.</p>`)}
       ${block("Решения",`<p class="micro">«Применить» меняет только черновик. Композицию затем принимает дизайнер на шаге «Проверка», формулировку — маркетолог в Content Manager.</p>`)}</div>`;
   }
+  function readyReviewInspector(r){
+    return `<div class="panel-head inspector-head"><div class="head-label">${icon("check",19)}<h2>Проверка серии</h2></div><span class="micro">Figma · только просмотр</span></div><div class="inspector-body">
+      ${coverBlock(true)}${auditBlock()}
+      ${block("Кадры серии",readySource(r))}
+      ${block("Черновики",`<p class="micro">Серия «${h(D.product.name.ru)}» (артикул 2200), её черновики, решения и передачи в Content Manager не меняются. Обложка этой серии хранится отдельно.</p>`)}</div>`;
+  }
   function reviewInspector(checks){
+    if(figma())return readyReviewInspector(figma());
     const reasons=handoverReasons(checks),rm=remarks(),sub=vs().submissions.at(-1);
     const rows=order().map(id=>{const s=V.frameState(vs(),id,locale()),err=(checks[id]||[]).filter(c=>c.level==="error").length,value=["frame:"+id,"visual",V.visualHash(vs(),id),""].join("|");
       return `<li><span><b>${h(frameTitle(id))}</b><small>${chip(s.visual.status,"Композиция: ")}${err?` <em class="vs-err">ошибок ${err}</em>`:""}</small></span>${s.visual.status==="approved"?`<span class="micro">✓</span>`:err?btn("vs-goto","К ошибкам",{value:id,cls:"small-link"}):btn("vs-approve","Принять композицию",{value,cls:"outline"})}</li>`;}).join("");
@@ -427,12 +478,17 @@
     }
   }
   async function renderLabGallery(root,token,checks){
-    const s=st(),[kicker,title,lead]=stepCaption(),ready=activeProduct().ready;
+    const s=st(),fig=figma();
+    /* A Figma series has only the choice of the product and the buyer preview. */
+    if(fig&&!["article","review"].includes(s.step))s.step="review";
+    const [kicker,title,lead]=stepCaption(),ready=activeProduct().ready;
     const head=`<div class="panel-head vs-route-head"><div class="vs-caption"><span class="vs-kicker">${h(kicker)}</span><h2>${h(title)}</h2><p>${h(lead)}</p></div>
       <div class="head-actions"><label class="locale-pick">${icon("globe",15)}${select("ui.locale",Object.fromEntries(Object.keys(M.LANGUAGES).map(k=>[k,k.toUpperCase()])),locale(),"Язык")}</label></div></div>
-      <nav class="vs-steps" aria-label="Этапы галереи товара">${STEPS.map(([k,v],i)=>`<button type="button" data-action="vs-step" data-value="${k}" aria-current="${k===s.step?"step":"false"}" ${!ready&&k!=="article"?"disabled":""}><i>${String(i+1).padStart(2,"0")}</i>${v}</button>`).join("")}</nav>`;
+      <nav class="vs-steps" aria-label="Этапы галереи товара">${STEPS.map(([k,v],i)=>`<button type="button" data-action="vs-step" data-value="${k}" aria-current="${k===s.step?"step":"false"}" ${(!ready&&k!=="article")||(fig&&!["article","review"].includes(k))?"disabled":""}><i>${String(i+1).padStart(2,"0")}</i>${v}</button>`).join("")}</nav>`;
     const stage=await labStage(checks,token);if(stage===null||token!==renderToken)return;
-    const ribbon=`<div class="panel-head"><div class="head-label"><h2>Кадры серии</h2><span class="count">${order().length}</span></div><span class="micro">Прямой вход в любой кадр</span></div>
+    const ribbon=fig?`<div class="panel-head"><div class="head-label"><h2>Кадры серии</h2><span class="count">${fig.frames.length}</span></div><span class="micro">Открывает кадр в превью покупателя</span></div>
+      <div class="slide-list">${fig.frames.map((f,i)=>`<button class="slide-card" data-action="vs-rs-open" data-value="${i}"><span class="slide-index">${String(i+1).padStart(2,"0")}</span><span class="vs-mini"><img src="${h(f.src)}" alt=""></span><span class="card-info"><b>${h(f.title)}</b><small>Figma · слой «${h(f.layer)}»${f.text==="embedded"?" · текст в изображении":""}</small></span></button>`).join("")}</div>`
+      :`<div class="panel-head"><div class="head-label"><h2>Кадры серии</h2><span class="count">${order().length}</span></div><span class="micro">Прямой вход в любой кадр</span></div>
       <div class="slide-list">${order().map(id=>{const st2=V.frameState(vs(),id,locale()),err=(checks[id]||[]).some(c=>c.level==="error");
         return `<button class="slide-card" data-action="vs-frame" data-value="${id}" aria-pressed="${["editor","variants"].includes(s.step)&&s.frame===id}"><span class="slide-index">${String(num(id)).padStart(2,"0")}</span><span class="vs-mini">${framePic(id,120)}</span><span class="card-info"><b>${h(V.frameDef(id).title)}</b><small>${dot(st2.visual.status)} композиция ${dot(st2.text.status)} текст${err?` <em class="vs-err">ошибка</em>`:""}</small></span></button>`;}).join("")}</div>`;
     commit(root,shell(head,stage,stepFooter(checks),ribbon,labInspector(checks)),token);
@@ -459,7 +515,7 @@
         <div class="vs-order">${btn("vs-move","",{value:id+":-1",cls:"icon-button",symbol:"prev",title:"Сдвинуть раньше",disabled:i===0})}${btn("vs-move","",{value:id+":1",cls:"icon-button",symbol:"next",title:"Сдвинуть позже",disabled:i===order().length-1})}${btn("vs-frame","Открыть",{value:id,cls:"small-link"})}</div></div></article>`;}).join("")}</div>`;
   }
   /* The series through the buyer's eyes: site (Desktop, Tablet in both orientations, Mobile) and app. */
-  function buyerStage(){return P.html(pvCtx);}
+  function buyerStage(){return P.html(curCtx());}
   function seriesInspector(checks){
     const r=readiness(checks),ex=exportState,web=D.placements["pdp-gallery"].export.web;
     const rows=order().map(id=>{const s=V.frameState(src(),id,locale()),err=(checks[id]||[]).filter(c=>c.level==="error").length;
@@ -857,14 +913,15 @@
       case "vs-neighbor-reset":delete vs().catalog.neighbors[s.card];mutate();return true;
       case "vs-screen":s.screen=value;render();return true;
       case "vs-view":s.view=value;render();return true;
-      case "vs-cover-mode":{const id=order()[0],crops=vs().siteCrops??={},prev=crops[id]?.mode||"center";if(prev===value)return true;
-        if(value==="manual"){const c=P.cropOf(pvCtx,id)||{w:1,y:1/6},hh=c.w*2/3;crops[id]={mode:"manual",zoom:Math.round(100/c.w)/100,pos:hh<1?Math.round(c.y/(1-hh)*100):50};}
+      case "vs-cover-mode":{const ctx=curCtx(),id=ctx.order()[0],crops=cropStore(),prev=ctx.siteCrop(id)?.mode||"center";if(prev===value)return true;
+        if(value==="manual"){const c=P.cropOf(ctx,id)||{w:1,y:1/6},w=Math.min(1,c.w),hh=w*2/3;crops[id]={mode:"manual",zoom:Math.round(100/w)/100,pos:hh<1?Math.round(Math.max(0,c.y)/(1-hh)*100):50};}
         else crops[id]={mode:value};
-        V.log(vs(),`Обложка сайта · «${V.frameDef(id).title}»: ${COVER_MODES[prev]} → ${COVER_MODES[value]}`);host.mark();render();return true;}
+        V.log(vs(),`Обложка сайта · ${figma()?figma().name+" · ":""}«${ctx.def(id).title}»: ${COVER_MODES[prev]} → ${COVER_MODES[value]}`);host.mark();render();return true;}
+      case "vs-rs-open":{const p=P.ensure(s),i=Number(value)||0;s.step="review";if(p.channel==="app"){p.app=i;p.appIdx=i;p.appOpener=i;}else{p.lb=i;p.idx=i;p.opener=i;}render();return true;}
       case "vs-frame":s.frame=value;s.screen="frame";s.step="editor";s.after=null;if(s.tab==="variants"&&value==="fr-facts")s.tab="task";render();window.scrollTo({top:0,behavior:"smooth"});return true;
       case "vs-goto":s.frame=value;s.screen="frame";s.step="editor";s.tab="checks";render();return true;
       case "vs-step":s.step=value;s.after=null;if(value!=="variants")s.pick=null;render();window.scrollTo({top:0,behavior:"smooth"});return true;
-      case "vs-product":s.product=value;render();return true;
+      case "vs-product":s.product=value;host.render();return true;
       case "vs-select":s.frame=value;render();return true;
       case "vs-pick":s.pick=value;s.after=null;render();return true;
       case "vs-bg-off":s.bgOff=!s.bgOff;render();return true;
@@ -936,7 +993,7 @@
       case "pickTarget":picker.target=value;picker.joint=false;drawPicker();return;
       case "pickJoint":picker.joint=!!value;drawPicker();return;
       case "pickPresets":picker.presets=value;drawPicker();return;
-      case "cover":{const id=order()[0],c=vs().siteCrops?.[id];if(!c||c.mode!=="manual")return;
+      case "cover":{const id=curCtx().order()[0],c=cropStore()[id];if(!c||c.mode!=="manual")return;
         if(path[1]==="zoom")c.zoom=clamp(n,100,160)/100;if(path[1]==="pos")c.pos=clamp(n,0,100);if(out)out.textContent=value+"%";
         host.mark();if(live)schedulePreview();else render();return;}
       case "q":{s.q=value;const q=value.trim().toLowerCase();let shown=0;
@@ -1007,10 +1064,17 @@
 
   /* For acceptance checks: how the product of the first frame sits in the site cover windows. */
   function coverFit(){
-    const id=order()[0],m=pvCtx.metricsNow(id),p=m?.product;if(!p)return null;
-    const crop=P.cropOf(pvCtx,id),fit=(w,h,c)=>P.productFit(p,P.windowOf(w,h,"cover",c));
-    return {frame:id,mode:vs().siteCrops?.[id]?.mode||"center",crop,
+    const ctx=curCtx(),id=ctx.order()[0],m=ctx.metricsNow(id),p=m?.product;if(!p)return null;
+    const crop=P.cropOf(ctx,id),fit=(w,h,c)=>P.productFit(p,P.windowOf(w,h,"cover",c));
+    return {frame:id,mode:ctx.siteCrop(id)?.mode||"center",crop,
       before:{desktop:fit(708,472,null),tablet:fit(500,333,null)},after:{desktop:fit(708,472,crop),tablet:fit(500,333,crop),mobile:fit(390,260,crop)}};
   }
-  window.VS={state:()=>({data:host.data,ui:host.ui}),coverFit,attach,ensureUI,migrate:data=>V.migrate(data),hydrate:data=>V.hydrate(data),render,handle,bind,upload,headingHTML,scenePicker,applyScene,bannerNotes,regionsFor};
+  /* For acceptance checks: the last line of the composition frame of the open series in each window. */
+  function lastLine(){
+    const ctx=curCtx(),ids=ctx.order(),i=ids.findIndex(id=>ctx.def(id).role==="composition");if(i<0)return null;
+    const id=ids[i],m=ctx.metricsNow(id),l=m?.lines;if(!l)return null;
+    const at=(p)=>P.windowsFor(p,i,P.cropOf(ctx,id)).map(w=>({key:w.key,w:w.w,h:w.h,inside:l.top>=w.y0-.002&&l.bottom<=w.y1+.002,below:Math.round((w.y1-l.bottom)*w.side),size:Math.round(l.lastSize*w.side/(l.h||1200)*10)/10}));
+    return {frame:id,index:i,mobile:at({channel:"site",device:"mobile"}),desktop:at({channel:"site",device:"desktop"}),app:at({channel:"app"})};
+  }
+  window.VS={state:()=>({data:host.data,ui:host.ui}),coverFit,lastLine,attach,ensureUI,migrate:data=>V.migrate(data),hydrate:data=>V.hydrate(data),render,handle,bind,upload,headingHTML,scenePicker,applyScene,bannerNotes,regionsFor};
 })();
