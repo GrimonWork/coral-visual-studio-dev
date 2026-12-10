@@ -91,7 +91,7 @@
     {id:"fr-howto",role:"howto",title:"Как применять",goal:"Показать правильное действие",method:"import",text:"embedded",required:true,
       check:"Сверить изображение с инструкцией артикула. Саше остаётся целым."},
     {id:"fr-comp",role:"composition",title:"Состав",goal:"Сохранить точные данные и единицы",method:"table",text:"data",required:true,
-      check:"Таблица из структурированных данных продукта. Без источника — «Нужны данные»."}
+      check:"Таблица из структурированных данных продукта. Без источника — «Нужен источник»."}
   ];
 
   /* Scene variants of frame 3. Backgrounds keep product, text and substrate unchanged. */

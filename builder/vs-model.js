@@ -6,7 +6,7 @@
   "use strict";
   const D=window.VSData;
   const SCHEMA=1;
-  const STATUS={pending:"Ждёт решения",approved:"Утверждено",changes:"На доработке",recheck:"Повторная проверка",none:"Не требуется",missing:"Нужны данные",untranslated:"Нет перевода"};
+  const STATUS={pending:"Ждёт решения",approved:"Утверждено",changes:"На доработке",recheck:"Повторная проверка",none:"Не требуется",missing:"Нужен источник",untranslated:"Нет перевода"};
 
   function initialState(){
     return {
@@ -31,11 +31,18 @@
         de:{"fr-pack":"Coral-Mine Silver: drei Beutel mit je 10 Sachets","fr-inside":"","fr-facts":"","fr-howto":"","fr-comp":""}
       },
       rules:{pdpTest:true},
+      compImport:{enabled:false,source:"Тестовый импорт таблицы (демо)",rows:D.product.composition.rows.map(r=>({...splitUnit(r.ru),value:r.value}))},
+      submissions:[],
       decisions:[],
       releases:[],
       log:[]
     };
   }
+
+  /* «Измельчённый коралл, мг» → name and unit, so an import can be compared by value and unit. */
+  function splitUnit(label){const m=String(label).match(/^(.*?),\s*([^,]+)$/);return m?{name:m[1],unit:m[2]}:{name:String(label),unit:""};}
+  /* Who decides what in the pilot. Demo roles; final rights are set by the team. */
+  const ROLE_FOR={visual:"designer",text:"marketer",data:"marketer",set:"cm"};
 
   /* Repeatable migration: running it again on a migrated project changes nothing. */
   function migrate(data){
@@ -100,7 +107,7 @@
     const f=vs.frames[id],kind=frameDef(id).text;
     if(kind==="layer")return hash({text:f.text[locale]||null,box:f.textBox,title:f.titleSize,body:f.bodySize});
     if(kind==="embedded")return hash({file:f.source,locale});
-    if(kind==="data")return hash({data:D.product.dataVersion,state:vs.productState.composition,locale});
+    if(kind==="data")return hash({data:D.product.dataVersion,state:vs.productState.composition,locale,import:vs.compImport?.enabled?vs.compImport.rows:null});
     return "";
   }
   function layerHashes(vs,id){return Object.fromEntries(Object.entries(visualParts(vs,id)).map(([k,v])=>[k,hash(v)]));}
@@ -126,14 +133,48 @@
     }
     return {visual,text};
   }
-  function decide(vs,{object,kind,hash:h,locale="",status,role,comment="",snapshot}){
+  function decide(vs,{object,kind,hash:h,locale="",status,role,comment="",snapshot,submission,checks}){
     const entry={id:"d-"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),object,kind,locale,hash:h,status,role,
       author:(D.roles[role]||role)+" (демо)",date:new Date().toISOString(),comment,rules:D.placements["pdp-gallery"].version};
     if(snapshot)entry.snapshot=snapshot;
+    if(submission)entry.submission=submission;
+    if(checks)entry.checks=checks;
     vs.decisions.push(entry);
     log(vs,`${entry.author}: ${STATUS[status]||status} · ${object} · ${kind}${locale?" · "+locale.toUpperCase():""}${comment?" — "+comment:""}`);
     return entry;
   }
+  /* Composition: the article data is the source; a test import is compared row by row. */
+  function compRows(){return D.product.composition.rows.map(r=>({...splitUnit(r.ru),value:r.value}));}
+  function compDiff(vs){
+    const imp=vs.compImport;if(!imp?.enabled)return [];
+    const src=compRows(),out=[];
+    src.forEach((row,i)=>{
+      const got=imp.rows[i];
+      if(!got){out.push({row:row.name,text:`Строка «${row.name}» отсутствует в импорте`});return;}
+      const value=String(got.value??"").trim(),unit=String(got.unit??"").trim();
+      if(!value)out.push({row:row.name,text:`Строка «${row.name}»: пустое значение в импорте`});
+      else if(value.replace(",",".")!==String(row.value).replace(",","."))out.push({row:row.name,text:`Строка «${row.name}»: импорт ${value} ${unit}, данные артикула ${row.value} ${row.unit}`});
+      else if(unit!==row.unit)out.push({row:row.name,text:`Строка «${row.name}»: единица «${unit||"—"}», в данных артикула «${row.unit}»`});
+    });
+    if(imp.rows.length>src.length)out.push({row:null,text:`В импорте лишних строк: ${imp.rows.length-src.length}`});
+    return out;
+  }
+  /* A hand-over from Design Lab: the exact version of the series that Content Manager reviews. */
+  function draftSnapshot(vs){return structuredClone({frames:vs.frames,order:vs.series.order,packshot:vs.packshot,assetVersions:vs.assetVersions});}
+  function snapshotView(vs,snap){return {...vs,frames:snap.frames,series:{...vs.series,order:snap.order},packshot:snap.packshot,assetVersions:snap.assetVersions||vs.assetVersions};}
+  function versionMap(vs,locale){return Object.fromEntries(vs.series.order.map(id=>[id,{visual:visualHash(vs,id),text:textHash(vs,id,locale)||null}]));}
+  function submit(vs,{locale,note=""}){
+    const prev=vs.submissions.at(-1),versions=versionMap(vs,locale);
+    const changed=prev?Object.keys(versions).filter(id=>JSON.stringify(prev.versions[id])!==JSON.stringify(versions[id])):Object.keys(versions);
+    const entry={id:"sub-"+Date.now().toString(36),n:vs.submissions.length+1,date:new Date().toISOString(),author:D.roles.designer+" (демо)",locale,note,
+      versions,changed,seriesHash:seriesHash(vs),snapshot:draftSnapshot(vs)};
+    vs.submissions.push(entry);
+    log(vs,`Дизайнер (демо) передал серию в Content Manager · версия №${entry.n} · ${locale.toUpperCase()}${changed.length?" · изменено: "+changed.map(id=>frameDef(id).title).join(", "):""}`);
+    return entry;
+  }
+  /* Frames whose current draft differs from a submission. */
+  function driftFrom(vs,sub,locale){const now=versionMap(vs,locale);return Object.keys(now).filter(id=>JSON.stringify(now[id])!==JSON.stringify(sub.versions[id]));}
+
   function seriesHash(vs){return hash({order:vs.series.order,frames:D.frames.filter(f=>f.required).map(f=>f.id)});}
   function catalogHash(vs){return hash(packshotParams(vs));}
   function acceptedPackshot(vs){
@@ -218,5 +259,6 @@
   }
 
   window.VSModel={SCHEMA,STATUS,initialState,migrate,assetDef,versions,version,latest,addVersion,hash,frameDef,visualParts,visualHash,textHash,textPolicy,layerHashes,
-    decisionState,frameState,decide,seriesHash,catalogHash,acceptedPackshot,usages,log,putBlob,getBlob,urlFor,hydrate};
+    decisionState,frameState,decide,seriesHash,catalogHash,acceptedPackshot,usages,log,putBlob,getBlob,urlFor,hydrate,
+    ROLE_FOR,splitUnit,compRows,compDiff,submit,driftFrom,snapshotView,versionMap};
 })();
