@@ -3,10 +3,10 @@
    media library, guidelines, scenes for banners and local export. */
 (function(){
   "use strict";
-  const D=window.VSData,V=window.VSModel,R=window.VSRender,Z=window.VSZip,M=window.PromoModel;
+  const D=window.VSData,V=window.VSModel,R=window.VSRender,Z=window.VSZip,M=window.PromoModel,P=window.VSPreview;
   const {icon,btn,select,field,toggle,block}=window.StudioControls,{escape:h}=window.PromoView;
   const $=s=>document.querySelector(s);
-  let host=null,jobs=[],renderToken=0,exportState=null,liveTimer=0,cropHint="";
+  let host=null,jobs=[],renderToken=0,exportState=null,liveTimer=0,cropHint="",hashUsed=false;
   const cache=new Map(),metricsCache=new Map();
   const vs=()=>host.data.vs, ui=()=>host.ui, st=()=>ui().vs;
   const lab=()=>ui().mode==="lab";
@@ -30,10 +30,14 @@
   const chip=(status,prefix="")=>`<span class="vs-chip st-${status}">${prefix}${h(V.STATUS[status]||status)}</span>`;
   const demo=`<span class="vs-demo">Демо</span>`;
 
-  function defaults(){return {screen:"series",frame:"fr-facts",tab:"task",view:"frames",compare:"frame",surface:"grid",catalogView:"draft",card:"2200",role:"marketer",quality:85,overlays:true,libType:"all",unlock:{},mobileIndex:0,
+  function defaults(){return {screen:"series",frame:"fr-facts",tab:"task",view:"frames",compare:"frame",surface:"grid",catalogView:"draft",card:"2200",role:"marketer",quality:85,overlays:true,libType:"all",unlock:{},
     step:"article",product:"2200",q:"",pick:null,after:null,sub:null,bgOff:false};}
   function attach(api){host=api;}
-  function ensureUI(u){u.object??="banners";u.vs={...defaults(),...u.vs};if(!V.frameDef(u.vs.frame))u.vs.frame="fr-facts";if(!CM_ROLES.includes(u.vs.role))u.vs.role="marketer";if(!STEPS.some(([k])=>k===u.vs.step))u.vs.step="article";return u;}
+  function ensureUI(u){u.object??="banners";u.vs={...defaults(),...u.vs};if(!V.frameDef(u.vs.frame))u.vs.frame="fr-facts";if(!CM_ROLES.includes(u.vs.role))u.vs.role="marketer";if(!STEPS.some(([k])=>k===u.vs.step))u.vs.step="article";
+    if(!["frames","buyer"].includes(u.vs.view))u.vs.view="buyer";delete u.vs.mobileIndex;P.ensure(u.vs);
+    /* #preview opens the buyer preview of the gallery in Design Lab (step «Проверка»). */
+    if(!hashUsed&&typeof location!=="undefined"&&location.hash==="#preview"){hashUsed=true;u.object="gallery";u.mode="lab";u.vs.step="review";}
+    return u;}
   /* Gallery route in Design Lab, after the sketch: one primary action per step. */
   const STEPS=[["article","Артикул"],["storyboard","Раскадровка"],["editor","Редактор"],["variants","Варианты"],["review","Проверка"],["export","Экспорт"]];
   const CM_ROLES=["marketer","cm"];
@@ -116,15 +120,23 @@
     return true;
   }
   function afterRender(root){
-    const strip=root.querySelector(".vs-phone-strip");
-    if(strip){
-      strip.scrollLeft=st().mobileIndex*strip.clientWidth;
-      strip.addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;e.preventDefault();
-        const n=order().length,i=e.key==="Home"?0:e.key==="End"?n-1:Math.max(0,Math.min(n-1,st().mobileIndex+(e.key==="ArrowRight"?1:-1)));
-        st().mobileIndex=i;strip.scrollTo({left:i*strip.clientWidth,behavior:"smooth"});});
-      strip.addEventListener("scroll",()=>{const i=Math.round(strip.scrollLeft/strip.clientWidth);if(i!==st().mobileIndex){st().mobileIndex=i;root.querySelectorAll(".vs-dots i").forEach((d,k)=>d.classList.toggle("on",k===i));root.querySelectorAll(".vs-phone-thumbs button").forEach((b,k)=>b.setAttribute("aria-pressed",String(k===i)));}},{passive:true});
-    }
+    if(root.querySelector("[data-pv-root]")){P.mount(root,pvCtx);void P.refreshAudit(pvCtx);}
   }
+  /* What the buyer preview needs from the studio. It reads the series and pictures; it never writes data. */
+  const pvCtx={
+    st:()=>st(),order:()=>order(),def:id=>V.frameDef(id),
+    pic:(id,size,cls)=>framePic(id,size,cls),
+    flush:el=>{const list=jobs;jobs=[];runJobs(el,list);},
+    metrics:id=>metrics(id),
+    file:(id,i)=>`${String(i+1).padStart(2,"0")}_${V.frameDef(id).role}_2200_${locale()}.webp`,
+    product:()=>({name:D.product.name[locale()]||D.product.name.ru,alt:locale()==="ru"?D.product.name.de:"",sku:D.product.sku,pack:D.product.pack[locale()]||D.product.pack.ru}),
+    async download(id,i){
+      try{const r=await R.frame(src(),id,D.placements["pdp-gallery"].export.web.size,locale()),b=await blobOf(r.canvas,"image/webp",st().quality/100);
+        const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=pvCtx.file(id,i);document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
+      catch(e){host.toast(e.message||"Не удалось подготовить файл.");}
+    }
+  };
+  const auditBlock=()=>block("Проверка по окнам",`<div class="pv-audit" data-pv-audit><p class="micro">Считаю видимую часть товара и размер текста…</p></div>`);
 
   /* ================= CATALOG ================= */
   const neighborSettings=id=>src().catalog.neighbors[id]||{zoom:1};
@@ -256,7 +268,7 @@
       storyboard:["Раскадровка",`${p.name} · пять кадров серии`,"Кадры в порядке показа. Выберите кадр, чтобы увидеть задачу и способ сборки."],
       editor:["Редактор",`${p.name} · ${n}`,"Настройте кадр. Текст, упаковка и подложка — отдельные слои."],
       variants:["Варианты",`${p.name} · ${n} · варианты фона`,"Сравните фоны при одном масштабе, с той же упаковкой, текстом и подложкой. Эталон из гайда — рядом."],
-      review:["Проверка",`${p.name} · серия глазами покупателя`,"Пролистайте серию в мобильной карточке 360 px и примите композицию кадров."],
+      review:["Проверка",`${p.name} · серия глазами покупателя`,"Посмотрите серию на сайте (Desktop, Tablet, Mobile) и в приложении, проверьте окна справа и примите композицию кадров."],
       export:["Экспорт",`${p.name} · комплект`,"Комплект формирует контент-менеджер, когда согласованы все обязательные кадры."]
     }[s.step];
   }
@@ -352,6 +364,7 @@
     const rows=order().map(id=>{const s=V.frameState(vs(),id,locale()),err=(checks[id]||[]).filter(c=>c.level==="error").length,value=["frame:"+id,"visual",V.visualHash(vs(),id),""].join("|");
       return `<li><span><b>${h(frameTitle(id))}</b><small>${chip(s.visual.status,"Композиция: ")}${err?` <em class="vs-err">ошибок ${err}</em>`:""}</small></span>${s.visual.status==="approved"?`<span class="micro">✓</span>`:err?btn("vs-goto","К ошибкам",{value:id,cls:"small-link"}):btn("vs-approve","Принять композицию",{value,cls:"outline"})}</li>`;}).join("");
     return `<div class="panel-head inspector-head"><div class="head-label">${icon("check",19)}<h2>Проверка дизайнера</h2></div>${reasons.length?`<span class="vs-chip st-changes">Осталось: ${reasons.length}</span>`:chip("approved")}</div><div class="inspector-body">
+      ${auditBlock()}
       ${block("Композиция кадров",`<ul class="vs-accept">${rows}</ul><p class="micro">Дизайнер (демо) принимает композицию конкретной версии кадра. После смены фона или упаковки кадр снова ждёт решения.</p>`)}
       ${reasons.length?block("До передачи",`<ul class="vs-reasons">${reasons.map(x=>`<li>${btn("vs-goto",h(x.text),{value:x.frame,cls:"small-link"})}</li>`).join("")}</ul>`):""}
       ${rm.length?block("Замечания",rm.map(remarkHTML).join("")):""}
@@ -378,7 +391,7 @@
       case "storyboard":return storyboardStage(checks);
       case "editor":return frameStage(s.frame,checks[s.frame],token);
       case "variants":return s.frame==="fr-facts"?variantsStage():`<div class="vs-noref">У кадра «${h(V.frameDef(s.frame).title)}» нет вариантов фона. ${h(METHOD[V.frameDef(s.frame).method])}.</div>`;
-      case "review":return mobileSeries();
+      case "review":return buyerStage();
       case "export":return exportStage();
     }
   }
@@ -417,29 +430,16 @@
   }
   /* ----- series screen ----- */
   function seriesStage(checks){
-    const s=st(),views={frames:"Кадры",desktop:"PDP Desktop",mobile:"PDP Mobile 360"};
+    const s=st(),views={frames:"Кадры",buyer:"Превью покупателя"};
     const tools=`<div class="stage-tools"><div class="segment">${Object.entries(views).map(([k,v])=>btn("vs-view",v,{value:k,pressed:s.view===k})).join("")}</div><span class="micro">Язык ${locale().toUpperCase()}</span></div>`;
-    if(s.view==="mobile")return tools+mobileSeries();
-    if(s.view==="desktop")return tools+desktopSeries();
+    if(s.view==="buyer")return tools+buyerStage();
     return tools+`<div class="vs-series">${order().map((id,i)=>{const def=V.frameDef(id),state=V.frameState(src(),id,locale()),err=(checks[id]||[]).filter(c=>c.level==="error").length;
       return `<article class="vs-fcard"><button type="button" class="vs-fimg" data-action="vs-frame" data-value="${id}" aria-label="Открыть кадр ${h(def.title)}">${framePic(id,360)}<span class="slide-index">${String(i+1).padStart(2,"0")}</span></button>
         <div class="vs-fbody"><b>${h(def.title)}</b><small>${h(def.goal)}</small><div class="vs-chips">${chip(state.visual.status,"Композиция: ")}${chip(state.text.status,def.text==="data"?"Данные: ":"Текст: ")}${err?`<span class="vs-chip st-missing">Ошибок: ${err}</span>`:`<span class="vs-chip st-approved">Проверки ✓</span>`}</div>
         <div class="vs-order">${btn("vs-move","",{value:id+":-1",cls:"icon-button",symbol:"prev",title:"Сдвинуть раньше",disabled:i===0})}${btn("vs-move","",{value:id+":1",cls:"icon-button",symbol:"next",title:"Сдвинуть позже",disabled:i===order().length-1})}${btn("vs-frame","Открыть",{value:id,cls:"small-link"})}</div></div></article>`;}).join("")}</div>`;
   }
-  function mobileSeries(){
-    const s=st(),idx=Math.min(s.mobileIndex,order().length-1);
-    return `<div class="vs-phone-wrap"><div class="vs-phone" style="width:${D.placements["pdp-gallery"].mobileCard}px"><div class="vs-phone-bar"><span>‹</span><b>coral club</b><span>♡</span></div>
-      <div class="vs-phone-strip" tabindex="0" aria-label="Листание серии">${order().map(id=>`<div class="vs-phone-slide">${framePic(id,720)}</div>`).join("")}</div>
-      <div class="vs-dots">${order().map((id,i)=>`<i class="${i===idx?"on":""}"></i>`).join("")}</div>
-      <div class="vs-phone-thumbs">${order().map((id,i)=>`<button type="button" data-action="vs-mobile-go" data-value="${i}" aria-pressed="${i===idx}" aria-label="Кадр ${i+1}">${framePic(id,120)}</button>`).join("")}</div>
-      <div class="vs-phone-info"><b>${h(D.product.name.ru)}</b><small>${h(D.product.pack.ru)} · Артикул 2200</small><span class="vs-price">— ₽ <small>цена из каталога</small></span></div></div>
-      <p class="micro vs-phone-note">Карточка ${D.placements["pdp-gallery"].mobileCard} CSS px · реальная зона изображения ${D.placements["pdp-gallery"].mobileCard} × ${D.placements["pdp-gallery"].mobileCard} px · листайте пальцем, стрелками или миниатюрами</p></div>`;
-  }
-  function desktopSeries(){
-    const s=st(),cur=order()[Math.min(s.mobileIndex,order().length-1)];
-    return `<div class="vs-pdp"><div class="vs-pdp-thumbs">${order().map((id,i)=>`<button type="button" data-action="vs-mobile-go" data-value="${i}" aria-pressed="${id===cur}">${framePic(id,120)}</button>`).join("")}</div>
-      <div class="vs-pdp-main">${framePic(cur,1120)}</div><div class="vs-pdp-info"><small>Артикул 2200</small><h3>${h(D.product.name.ru)}</h3><p>${h(D.product.pack.ru)}</p><span class="vs-price">— ₽</span><span class="vs-fake-btn">В корзину</span><p class="micro">Название, цена и кнопка выводит компонент сайта. В изображении они не повторяются.</p></div></div>`;
-  }
+  /* The series through the buyer's eyes: site (Desktop, Tablet in both orientations, Mobile) and app. */
+  function buyerStage(){return P.html(pvCtx);}
   function seriesInspector(checks){
     const r=readiness(checks),ex=exportState,web=D.placements["pdp-gallery"].export.web;
     const rows=order().map(id=>{const s=V.frameState(src(),id,locale()),err=(checks[id]||[]).filter(c=>c.level==="error").length;
@@ -448,6 +448,7 @@
     const files=ex?.results?`<table class="vs-files"><thead><tr><th>Файл</th><th>Размер</th><th>Вес</th></tr></thead><tbody>${ex.results.map(f=>`<tr class="${f.over?"over":""}"><td>${h(f.name)}</td><td>${f.width}×${f.height}</td><td>${kb(f.bytes)}${f.over?" &gt; 400":""}</td></tr>`).join("")}</tbody></table>${ex.warnings.length?`<ul class="vs-warn">${ex.warnings.map(w=>`<li>${h(w)}</li>`).join("")}</ul>`:""}`:"";
     const set=r.set;
     return `<div class="panel-head inspector-head"><div class="head-label">${icon("stack",19)}<h2>Готовность серии</h2></div>${r.ready?chip("approved"):`<span class="vs-chip st-changes">Блокировок: ${r.reasons.length}</span>`}</div><div class="inspector-body">
+      ${st().view==="buyer"?auditBlock():""}
       ${block("Статусы · "+locale().toUpperCase(),`<table class="vs-status"><thead><tr><th>Кадр</th><th>Визуал</th><th>Текст</th><th>Ошибки</th></tr></thead><tbody>${rows}</tbody></table>`)}
       ${block("Комплект и порядок",`<p class="micro">Порядок кадров и полнота серии. Решения по содержанию кадров при перестановке сохраняются.</p>`+decisionBox("series:"+src().series.id,"set",V.seriesHash(src()),"",set,"Сформировать комплект",r.reasons.some(x=>x.frame)?"Комплект формируется, когда согласованы все обязательные кадры":""))}
       ${block("Финальная выгрузка",`<p class="micro">Мастер PNG 2000 × 2000 · веб ${web.size} × ${web.size} WebP · лимит 400 КБ на файл. Профиль пилота, согласовать с каталогом.</p>
@@ -856,7 +857,6 @@
       case "vs-tab":s.tab=value;render();return true;
       case "vs-compare":s.compare=value;render();return true;
       case "vs-overlays":s.overlays=!s.overlays;render();return true;
-      case "vs-mobile-go":{s.mobileIndex=Number(value);const strip=$(".vs-phone-strip");if(strip){strip.scrollTo({left:s.mobileIndex*strip.clientWidth,behavior:"smooth"});}else render();if(s.view==="desktop")render();return true;}
       case "vs-move":{const [id,by]=value.split(":"),o=order(),i=o.indexOf(id),j=i+Number(by);if(j<0||j>=o.length)return true;[o[i],o[j]]=[o[j],o[i]];V.log(vs(),`Порядок серии: «${V.frameDef(id).title}» → позиция ${j+1}`);mutate();return true;}
       case "vs-variant":{const from=D.factVariants.find(v=>v.id===vs().frames["fr-facts"].variant).label,to=D.factVariants.find(v=>v.id===value).label;
         vs().frames["fr-facts"].variant=value;s.pick=null;s.after={from,to};V.log(vs(),`Кадр «Факты»: фон «${from}» → «${to}»`);mutate();host.toast(`Фон «${to}» применён к кадру «Факты».`);return true;}
