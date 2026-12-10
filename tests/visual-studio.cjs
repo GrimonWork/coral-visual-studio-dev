@@ -237,37 +237,66 @@ async function approve(kind,comment=""){
     return [nd,nt,nw,nm].map(t=>t.split("\n").filter(l=>/упаковка|Оффер|расширение/i.test(l)).join(" / ")).join(" | ");
   });
 
-  await step("Кадрирование Mobile: отмена, применение, перезагрузка",async()=>{
-    const style=()=>page.locator('#stage [data-view="cm"] .creative-img').getAttribute("style");
-    const s0=await style();
-    await click('[data-action="crop-start"]',900);
+  await step("Кадр Mobile: Design Lab → черновик → Content Manager → «Применить к слайду» → перезагрузка",async()=>{
+    const style=v=>page.locator(`#stage [data-view="${v}"] .creative-img`).getAttribute("style");
+    const rec=()=>page.evaluate(()=>{const s=VS.state();return JSON.parse(JSON.stringify(s.data.records.find(x=>x.id==="december-artichoke")));});
+    await click('[data-action="device"][data-value="desktop"]',1500);const desktop0=await style("cm");
+    await click('[data-action="device"][data-value="mobile"]',1500);const s0=await style("cm");
+    /* «Исправить кадр» in Content Manager opens the Design Lab editor on the same slide and device. */
+    await click('[data-action="crop-fix"]',1500);
+    let st=await state();ok(st.ui.mode==="lab"&&st.ui.device==="mobile"&&st.ui.id==="december-artichoke","редактор открыт не на том слайде или адаптиве");
+    ok(await page.locator(".crop-bar").count()===1,"нет панели кадра в Design Lab");
+    ok(/только Mobile/.test(await page.locator(".crop-bar").innerText()),"не видно, что сохраняется только Mobile");
+    const d0=await style("draft");
     await page.locator("[data-crop-zoom]").fill("150");await page.locator("[data-crop-zoom]").dispatchEvent("input");await wait(400);
     await page.locator("body").press("ArrowRight");await page.locator("body").press("ArrowDown");await wait(500);
-    ok((await style())!==s0,"кадр не изменился при сдвиге");
+    ok((await style("draft"))!==d0,"кадр не изменился при сдвиге");
     await page.keyboard.press("Escape");await wait(800);
-    ok((await style())===s0,"отмена не вернула исходный вид");
+    ok(await page.locator(".crop-bar").count()===0&&!/scale\(/.test(await style("draft"))&&!(await state()).data.frameLab?.drafts?.["december-artichoke"],"отмена не вернула исходный вид или оставила черновик");
     await click('[data-action="crop-start"]',900);
     await page.locator("[data-crop-zoom]").fill("150");await page.locator("[data-crop-zoom]").dispatchEvent("input");await wait(300);
-    const box=await page.locator(".crop-frame").boundingBox();
-    await page.mouse.move(box.x+box.width/2,box.y+box.height*.8);await page.mouse.down();await page.mouse.move(box.x+box.width/2-40,box.y+box.height*.8-30,{steps:6});await page.mouse.up();await wait(600);
-    await shot("07-crop-mobile");
-    await click('[data-action="crop-apply"]',1000);
-    let s=await state();const r=s.data.records.find(x=>x.id==="december-artichoke");
-    ok(r.overrides.mobile.crop&&r.overrides.mobile.crop.zoom===1.5,"кадр Mobile не сохранён");
-    ok(!r.overrides.desktop.crop&&!r.overrides.tablet.crop&&!r.common.crop,"затронуты Desktop или Tablet");
-    await save();await page.reload();await wait(1600);
-    s=await state();ok(s.data.records.find(x=>x.id==="december-artichoke").overrides.mobile.crop,"кадр не пережил перезагрузку");
-    ok(/scale\(1\.5\)/.test(await style()),"после перезагрузки кадр не применён");
-    return "Esc вернул вид; замена Mobile ×1.5 пережила перезагрузку; Desktop/Tablet без изменений";
+    const box=await page.locator('#stage [data-view="draft"] .crop-frame').boundingBox(),beforeDrag=await style("draft");
+    /* Grab the photo where the offer text lies over it (A/C): the text must let the pointer through. */
+    await page.mouse.move(box.x+box.width/2,box.y+box.height*.5);await page.mouse.down();await page.mouse.move(box.x+box.width/2-40,box.y+box.height*.5-30,{steps:6});await page.mouse.up();await wait(600);
+    ok((await style("draft"))!==beforeDrag,"перетаскивание мышью не сдвинуло фото");
+    await click('[data-action="compare"][data-value="both"]',1200);
+    ok(await page.locator('#stage [data-view="ref"]').count()===1&&await page.locator(".crop-bar").count()===1,"эталон недоступен во время кадрирования");
+    await shot("07-crop-mobile-lab");
+    await click('[data-action="crop-save-device"]',1500);
+    let r=await rec();ok(!r.overrides.mobile.crop,"слайд изменился до передачи");
+    ok(/Черновик сохранён/.test(await page.locator(".frame-status").innerText()),"нет статуса черновика");
+    await click('[data-action="frame-send"]',2000);
+    st=await state();ok(st.ui.mode==="cm"&&st.ui.device==="mobile","Content Manager не открыт на Mobile");
+    const strip=await page.locator(".frame-strip").innerText();
+    ok(/вариант №\d/.test(strip)&&/Desktop\s*без изменений/.test(strip),"в CM не видно переданного варианта: "+strip);
+    ok(await page.locator('#stage [data-view="sent"]').count()===1&&await page.locator('#stage [data-view="cm"]').count()===1,"вариант не показан рядом с текущим");
+    ok((await style("cm"))===s0,"текущий слайд изменился до «Применить к слайду»");
+    await shot("07-crop-mobile-cm-variant");
+    await click('[data-action="frame-apply"]',1500);
+    r=await rec();ok(r.overrides.mobile.crop&&r.overrides.mobile.crop.zoom===1.5,"кадр Mobile не применён");
+    ok(!r.overrides.desktop.crop&&!r.overrides.tablet.crop&&!r.common.crop,"затронуты Desktop, Tablet или общий кадр");
+    await page.reload();await wait(1600);
+    st=await state();ok(st.data.records.find(x=>x.id==="december-artichoke").overrides.mobile.crop,"кадр не пережил перезагрузку");
+    ok(/scale\(1\.5\)/.test(await style("cm")),"после перезагрузки кадр Mobile не применён");
+    await click('[data-action="device"][data-value="desktop"]',1500);
+    ok((await style("cm"))===desktop0,"Desktop изменился");
+    await click('[data-action="device"][data-value="mobile"]',1200);
+    return "«Исправить кадр» → Design Lab на Mobile; Esc отменяет; черновик не меняет слайд; вариант №N рядом с текущим; после перезагрузки Mobile ×1.5, Desktop прежний";
   });
 
-  await step("Общий кадр и индивидуальный сброс",async()=>{
+  await step("Общий кадр и фокус через черновик, индивидуальный сброс в CM",async()=>{
     await click('[data-action="device"][data-value="desktop"]',1500);
+    await mode("lab");await wait(600);
+    await click('[data-action="frame-scope"][data-value="common"]',600);
+    await page.locator('[data-bind="frame.focus"]').selectOption("end");await wait(1200);
     await click('[data-action="crop-start"]',900);
     for(let i=0;i<4;i++)await page.locator("body").press("Shift+ArrowDown");await wait(400);
-    await click('[data-action="crop-common"]',1200);
+    await click('[data-action="crop-save-common"]',1500);
+    const changes=await page.locator("#inspector .frame-changes").innerText();
+    ok(/Mobile\s*без изменений/.test(changes),"черновик общего кадра меняет Mobile со своим кадром: "+changes);
+    await click('[data-action="frame-send"]',2000);await click('[data-action="frame-apply"]',1500);
     let s=await state(),r=s.data.records.find(x=>x.id==="december-artichoke");
-    ok(r.common.crop&&r.overrides.mobile.crop,"общий кадр перезаписал индивидуальный");
+    ok(r.common.crop&&r.overrides.mobile.crop&&r.common.focus==="end","общий кадр перезаписал индивидуальный или фокус не применён");
     const m=await page.evaluate(()=>{const r=VS.state().data.records.find(x=>x.id==="december-artichoke");return PromoModel.layout(r,"mobile").crop;});
     ok(m.zoom===1.5,"Mobile не сохранил свой кадр до сброса");
     await click('[data-action="device"][data-value="mobile"]',1500);
@@ -276,7 +305,7 @@ async function approve(kind,comment=""){
     const m2=await page.evaluate(()=>{const r=VS.state().data.records.find(x=>x.id==="december-artichoke");return PromoModel.layout(r,"mobile").crop;});
     ok(!r.overrides.mobile.crop&&JSON.stringify(m2)===JSON.stringify(r.common.crop),"после сброса Mobile не показывает общий кадр");
     await shot("08-crop-common");
-    return "свой кадр Mobile сохранён до сброса, после сброса — общий";
+    return "фокус и общий кадр прошли через черновик; свой кадр Mobile сохранён до сброса, после сброса — общий";
   });
 
   await step("Новая версия упаковки: зависимые материалы, принятые версии без изменений",async()=>{
