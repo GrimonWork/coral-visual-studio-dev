@@ -310,6 +310,59 @@ async function approve(kind,comment=""){
     return "фокус и общий кадр прошли через черновик; свой кадр Mobile сохранён до сброса, после сброса — общий";
   });
 
+  await step("Ручной кадр как в Figma и передача варианта: Parashield K+ · Mobile · A",async()=>{
+    /* Visible photo box in the given view, in screen pixels. */
+    const geo=view=>page.evaluate(v=>{const i=document.querySelector(`#stage [data-view="${v}"] .creative-img`);if(!i)return null;
+      const cs=getComputedStyle(i),W=Number(i.getAttribute("width"))||i.naturalWidth,H=Number(i.getAttribute("height"))||i.naturalHeight,ew=i.offsetWidth,eh=i.offsetHeight;
+      const s=Math.max(ew/W,eh/H),cw=W*s,ch=H*s,b=i.getBoundingClientRect(),k=b.width/ew;
+      const [px,py]=cs.objectPosition.split(" ").map((p,n)=>p.endsWith("%")?parseFloat(p)/100*(n?eh-ch:ew-cw):parseFloat(p));
+      const a=i.closest(".banner").getBoundingClientRect();return {x:b.left+px*k-a.left,y:b.top+py*k-a.top,w:cw*k,h:ch*k};},view);
+    const far=(a,b)=>Math.max(Math.abs(a.x-b.x),Math.abs(a.y-b.y),Math.abs(a.w-b.w),Math.abs(a.h-b.h));
+    const probe=view=>page.evaluate(v=>{const a=document.querySelector(`#stage [data-view="${v}"] .banner`);if(!a)return null;const kids=[...a.querySelector(".offer").children].map(e=>e.className.split(" ")[0]);
+      return {bottom:a.classList.contains("reverse"),benefitFirst:kids.indexOf("benefit")>-1&&kids.indexOf("benefit")<kids.indexOf("offer-title"),crop:/scale\(/.test(a.querySelector(".creative-img").style.transform)};},view);
+    await mode("cm");await click('[data-action="slide"][data-value="december-para"]',1200);
+    /* Desktop shows the source panorama: entering the editor keeps its position and scale. */
+    await click('[data-action="device"][data-value="desktop"]',1500);await mode("lab");await wait(600);
+    await click('[data-action="frame-scope"][data-value="device"]',600);
+    const before=await geo("draft");await click('[data-action="crop-start"]',1200);const entered=await geo("draft");
+    ok(far(before,entered)<=1.5,`Desktop: фото скачет при входе ${JSON.stringify(before)} → ${JSON.stringify(entered)}`);
+    ok(/по ширине/.test(await page.locator(".crop-bar").innerText()),"нет подсказки про масштаб для горизонтального сдвига");
+    await page.keyboard.press("Escape");await wait(800);ok(far(before,await geo("draft"))<=1.5,"Esc не вернул исходный кадр");
+    /* Mobile: entry without a jump, horizontal and diagonal drag 1:1 with the pointer. */
+    await click('[data-action="device"][data-value="mobile"]',1500);
+    const m0=await geo("draft");await click('[data-action="crop-start"]',1200);ok(far(m0,await geo("draft"))<=1.5,"Mobile: фото скачет при входе");
+    await page.locator("[data-crop-zoom]").fill("150");await page.locator("[data-crop-zoom]").dispatchEvent("input");await wait(500);
+    const box=await page.locator('#stage [data-view="draft"] .crop-frame').boundingBox(),cx=box.x+box.width/2,cy=box.y+box.height/2;
+    const drag=async(dx,dy)=>{const a=await geo("draft");await page.mouse.move(cx,cy);await page.mouse.down();await page.mouse.move(cx+dx,cy+dy,{steps:8});await page.mouse.up();await wait(500);const b=await geo("draft");return [b.x-a.x,b.y-a.y];};
+    const [hx,hy]=await drag(-30,0);ok(Math.abs(hx+30)<=1.5&&Math.abs(hy)<=1,`горизонтальный сдвиг не следует за мышью: ${hx.toFixed(1)}/${hy.toFixed(1)}`);
+    const [dx,dy]=await drag(20,15);ok(Math.abs(dx-20)<=1.5&&Math.abs(dy-15)<=1.5,`диагональный сдвиг не следует за мышью: ${dx.toFixed(1)}/${dy.toFixed(1)}`);
+    const g=await geo("draft"),ab=await page.locator('#stage [data-view="draft"] .banner').boundingBox(),fb=await page.locator('#stage [data-view="draft"] .crop-frame').boundingBox(),fr={x:fb.x-ab.x,y:fb.y-ab.y,width:fb.width,height:fb.height};
+    ok(g.x<=fr.x+1&&g.y<=fr.y+1&&g.x+g.w>=fr.x+fr.width-1&&g.y+g.h>=fr.y+fr.height-1,"появилась пустая полоса");
+    await click('[data-action="crop-save-device"]',1500);ok(far(g,await geo("draft"))<=1.5,"сохранённый кадр отличается от видимого");
+    await click('[data-action="crop-start"]',1200);ok(far(g,await geo("draft"))<=1.5,"кадр скачет при повторном открытии");
+    await page.keyboard.press("Escape");await wait(700);ok(far(g,await geo("draft"))<=1.5,"Esc после повторного открытия меняет кадр");
+    /* Discount above the title and offer at the bottom are part of the same variant. */
+    await page.locator('[data-bind="effect.order"]').selectOption("benefit");await wait(700);
+    await page.locator('[data-bind="effect.position"]').selectOption("end");await wait(700);
+    await save();
+    const lab=await probe("draft");ok(lab.crop&&lab.benefitFirst&&lab.bottom,"черновик не содержит всех трёх правок");
+    await click('[data-action="frame-send"]',2000);
+    const now=await probe("cm"),sent=await probe("sent");
+    ok(now&&!now.crop&&!now.benefitFirst&&!now.bottom,"«Сейчас на слайде» уже показывает правки");
+    ok(sent&&sent.crop&&sent.benefitFirst&&sent.bottom,"«Вариант из Design Lab» без части правок: "+JSON.stringify(sent));
+    ok(await page.locator('#stage [data-view="ref"]').count()===0,"эталон E5 показан в Content Manager");
+    await click('[data-action="frame-apply"]',1500);
+    const applied=await probe("cm");ok(applied.crop&&applied.benefitFirst&&applied.bottom,"после «Применить» слайд не совпадает с вариантом");
+    await click('[data-action="device"][data-value="desktop"]',1300);const desk=await probe("cm");
+    ok(!desk.crop&&!desk.benefitFirst&&!desk.bottom,"правка «Только Mobile» изменила Desktop");
+    await click('[data-action="device"][data-value="mobile"]',1300);
+    await page.reload();await page.waitForFunction(()=>window.VS&&document.querySelector("#stage .banner"));await wait(1200);
+    if(!(await page.locator('#stage [data-view="cm"]').count()))await mode("cm");
+    const reloaded=await probe("cm");ok(reloaded.crop&&reloaded.benefitFirst&&reloaded.bottom,"после перезагрузки правки потеряны");
+    await shot("08b-para-mobile-variant");
+    return "вход без скачка (Desktop-панорама, Mobile); сдвиг X и по диагонали 1:1; Esc/повторное открытие без скачка; кадр + скидка выше заголовка + оффер снизу прошли передачу, применение и перезагрузку; Desktop без изменений";
+  });
+
   await step("Новая версия упаковки: зависимые материалы, принятые версии без изменений",async()=>{
     await click('[data-action="vs-library"]',1200);
     await click('[data-action="vs-demo-v2"]',1500);
