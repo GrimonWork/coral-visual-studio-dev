@@ -7,7 +7,7 @@
   let metrics=null,frame=0,toastTimer,modalState=null,returnFocus=null;
   let exporting=false;
   // Banner cropping draft: lives only until «Применить», «Обновить общий кадр» or Esc.
-  let crop=null,cropHint="";
+  let crop=null,cropHint="",cropEntry=null;
   const VS=window.VS;
   const selected=()=>data.records.find(r=>r.id===ui.id);
   const selectedLayout=()=>ui.scope==="device"?M.layout(selected(),ui.device):selected().common;
@@ -238,6 +238,12 @@
       $(scope+" "+selector)?.focus({preventScroll:true});
     }
     renderHeights();
+    if(cropEntry){
+      /* «Исправить кадр» without a manual crop yet: take the photo exactly as the draft view shows it. */
+      const entry=cropEntry,img=$('#stage [data-view="draft"] .creative-img');cropEntry=null;
+      crop=img?cropFromView(img,entry.src):{x:.5,y:.5,zoom:1,src:entry.src};
+      renderPreviewTools();refreshStage();$('[data-crop-zoom]')?.focus({preventScroll:true});
+    }
   }
   function render(){
     const studio=ui.object!=="banners";
@@ -437,7 +443,7 @@
       <label class="crop-zoom">Масштаб <input type="range" min="100" max="300" step="5" value="${Math.round(crop.zoom*100)}" data-crop-zoom aria-label="Масштаб фото"><output>${Math.round(crop.zoom*100)}%</output></label>
       ${btn("crop-save-device","Сохранить черновик · только "+d,{cls:"primary",symbol:"save"})}${btn("crop-save-common","Сохранить черновик · общий кадр",{cls:"outline"})}${btn("crop-cancel","Отмена · Esc",{cls:"plain"})}
       <span class="crop-scope">${icon("info",14)} «Только ${d}» — ${h(others)} не меняются. «Общий кадр» — для всех адаптивов без своего кадра${own?`; у ${d} свой кадр, он останется`:""}. Слайд в Content Manager изменится только после «Применить к слайду».</span>
-      <span class="crop-hint" id="crop-hint" role="status">${h(cropHint||"Перетащите фото мышью или пальцем. Стрелки — точный сдвиг, Shift — крупный.")}</span></div>`;
+      <span class="crop-hint" id="crop-hint" role="status">${h(cropHint||CROP_HINT)}</span></div>`;
   }
   /* ---------- frame drafts: Design Lab saves and hands over a version, Content Manager applies it to the slide ---------- */
   const FRAME_KEYS=["crop","focus"];
@@ -535,13 +541,39 @@
       mark();render();void persist(`Вариант №${s.n} применён к слайду «${r.name}»: ${changed.join(", ")}.${kept.length?" Без изменений: "+kept.join(", ")+".":""} Сохранено в этом браузере.`);
     }
   }
+  /* Size of the file: the width/height attributes of the picture, so the geometry is known before it loads. */
+  const natural=img=>[Number(img.getAttribute("width"))||img.naturalWidth,Number(img.getAttribute("height"))||img.naturalHeight];
+  /* Spare of the photo over its frame, per axis, in CSS px of the banner. The frame is the box of the picture
+     (cover); the zoom scales it about the chosen point, so the spare grows with the zoom on both axes. */
   function cropRange(img){
-    const W=img.naturalWidth,H=img.naturalHeight,ew=img.offsetWidth,eh=img.offsetHeight;
+    const [W,H]=natural(img),ew=img.offsetWidth,eh=img.offsetHeight;
     if(!W||!H)return {rx:0,ry:0};
     const s=Math.max(ew/W,eh/H);
     return {rx:W*s*crop.zoom-ew,ry:H*s*crop.zoom-eh};
   }
-  function setHint(text){cropHint=text;const el=$("#crop-hint");if(el)el.textContent=text||"Перетащите фото мышью или пальцем. Стрелки — точный сдвиг, Shift — крупный.";}
+  /* The crop that shows the photo as it is on screen now: same frame, scale and position. */
+  function cropFromView(img,src){
+    const [W,H]=natural(img),holder=img.closest(".source-panorama>div"),panorama=!!holder&&!holder.classList.contains("pano-crop");
+    let fw,fh,left,top,cw;
+    if(panorama){const box=holder.parentElement;fw=holder.offsetWidth;fh=box.clientHeight;left=0;top=holder.offsetTop;cw=img.offsetWidth;}
+    else{
+      fw=img.offsetWidth;fh=img.offsetHeight;const cs=getComputedStyle(img),s=cs.objectFit==="contain"?Math.min(fw/W,fh/H):Math.max(fw/W,fh/H),ch=H*s;cw=W*s;
+      const [px,py]=cs.objectPosition.split(" "),off=(v,spare)=>v.endsWith("%")?parseFloat(v)/100*spare:parseFloat(v);
+      left=off(px,fw-cw);top=off(py,fh-ch);
+    }
+    const sc=Math.max(fw/W,fh/H),raw=Math.min(3,Math.max(1,cw/(W*sc))),zoom=Math.abs(raw-1)<.01?1:+raw.toFixed(3);
+    const rx=W*sc*zoom-fw,ry=H*sc*zoom-fh,share=(o,spare)=>spare>.5?Math.min(1,Math.max(0,-o/spare)):.5;
+    return {x:+share(left,rx).toFixed(4),y:+share(top,ry).toFixed(4),zoom,src,...(panorama?{frame:"panorama"}:{})};
+  }
+  const CROP_HINT="Перетащите фото мышью или пальцем. Стрелки — точный сдвиг, Shift — крупный.";
+  function axisHint(img){
+    const {rx,ry}=cropRange(img);
+    if(rx<=.5&&ry<=.5)return "Фото точно заполняет рамку. Чтобы сдвинуть его, увеличьте масштаб.";
+    if(rx<=.5)return "Фото точно заполняет рамку по ширине: для сдвига по горизонтали увеличьте масштаб. По вертикали фото двигается.";
+    if(ry<=.5)return "Фото точно заполняет рамку по высоте: для сдвига по вертикали увеличьте масштаб. По горизонтали фото двигается.";
+    return "";
+  }
+  function setHint(text){cropHint=text;const el=$("#crop-hint");if(el)el.textContent=text||CROP_HINT;}
   function styleCrop(img){
     const pos=`${(crop.x*100).toFixed(2)}% ${(crop.y*100).toFixed(2)}%`;
     img.style.objectPosition=pos;img.style.transformOrigin=pos;img.style.transform=crop.zoom>1?`scale(${crop.zoom})`:"";
@@ -553,14 +585,17 @@
     const frameEl=document.createElement("div");frameEl.className="crop-frame";frameEl.setAttribute("aria-hidden","true");slot.append(frameEl);
     /* In A and C the offer lies over the photo: while cropping, the text lets the pointer through to the photo. */
     article.classList.add("cropping");
+    setHint(axisHint(img));
     frameEl.addEventListener("pointerdown",event=>{
       event.preventDefault();frameEl.setPointerCapture(event.pointerId);frameEl.classList.add("dragging");
+      /* Pointer px → banner px: the real scale of the preview («По ширине», «1:1», large view). */
+      const k=article.getBoundingClientRect().width/article.offsetWidth||factor;
       const start={x:event.clientX,y:event.clientY,cx:crop.x,cy:crop.y};
       const move=ev=>{
-        const {rx,ry}=cropRange(img),dx=(ev.clientX-start.x)/factor,dy=(ev.clientY-start.y)/factor;
+        const {rx,ry}=cropRange(img),dx=(ev.clientX-start.x)/k,dy=(ev.clientY-start.y)/k;
         if(rx>.5)crop.x=Math.max(0,Math.min(1,start.cx-dx/rx));
         if(ry>.5)crop.y=Math.max(0,Math.min(1,start.cy-dy/ry));
-        setHint((rx<=.5&&Math.abs(dx)>3)||(ry<=.5&&Math.abs(dy)>3)?"Для сдвига увеличьте фото":"");
+        setHint(axisHint(img));
         styleCrop(img);
       };
       const up=()=>{frameEl.removeEventListener("pointermove",move);frameEl.classList.remove("dragging");refreshStage();};
@@ -570,13 +605,13 @@
   function nudgeCrop(dx,dy){
     const img=cropImage();if(!img)return;
     const {rx,ry}=cropRange(img);
-    if((dx&&rx<=.5)||(dy&&ry<=.5)){setHint("Для сдвига увеличьте фото");return;}
-    crop.x=Math.max(0,Math.min(1,crop.x+dx));crop.y=Math.max(0,Math.min(1,crop.y+dy));setHint("");styleCrop(img);refreshStage();
+    if((dx&&rx<=.5)||(dy&&ry<=.5)){setHint(axisHint(img));return;}
+    crop.x=Math.max(0,Math.min(1,crop.x+dx));crop.y=Math.max(0,Math.min(1,crop.y+dy));setHint(axisHint(img));styleCrop(img);refreshStage();
   }
   function setCropZoom(zoom){
     if(!crop)return;crop.zoom=Math.max(1,Math.min(3,zoom));
     const out=$(".crop-zoom output");if(out)out.textContent=Math.round(crop.zoom*100)+"%";
-    const img=cropImage();if(img){styleCrop(img);setHint("");}
+    const img=cropImage();if(img){styleCrop(img);setHint(axisHint(img));}
     clearTimeout(cropZoomTimer);cropZoomTimer=setTimeout(refreshStage,200);
   }
   let cropZoomTimer=0;
@@ -594,9 +629,11 @@
       if(!l||l.format!=="dynamic"||!l.photo){toast("Кадрирование доступно для подачи «Фото + оффер» с выбранным фото.");return;}
       if(!lab()){ui.mode="lab";ui.labPreset=M.layout(r,d).preset;}
       if(!["draft","both"].includes(ui.compare))ui.compare="draft";
-      const state=cropState(v,d),from={start:[.2,.2],end:[.8,.8]}[l.focus]||[.5,.5];
-      crop=state.active?{...state.crop}:{x:from[0],y:from[1],zoom:1,src:l.photo};
-      cropHint="";render();$('[data-crop-zoom]')?.focus({preventScroll:true});return;
+      /* The editor opens on the frame as it is now: a saved crop as saved; otherwise the photo is measured
+         in the draft view after this render (focus, source framing or panorama) and turned into a crop. */
+      const state=cropState(v,d);cropHint="";
+      if(state.active){crop={...state.crop};render();$('[data-crop-zoom]')?.focus({preventScroll:true});return;}
+      crop=null;cropEntry={src:l.photo};render();return;
     }
     if(action==="crop-reset-all"){
       const devices=Object.keys(M.DEVICES).filter(k=>Object.hasOwn(r.overrides[k],"crop"));
@@ -605,7 +642,7 @@
     if(action==="crop-reset-confirm"){for(const k of Object.keys(M.DEVICES))delete r.overrides[k].crop;closeDialog();mutation();toast("Индивидуальные кадры сброшены. Показывается общий кадр.");return;}
     if(action==="crop-revert-device"){delete r.overrides[d].crop;mutation();toast(name+" снова показывает общий кадр.");return;}
     if(!crop)return;
-    const value={x:+crop.x.toFixed(4),y:+crop.y.toFixed(4),zoom:+crop.zoom.toFixed(3),src:crop.src,version:cropSource(crop.src)};
+    const value={x:+crop.x.toFixed(4),y:+crop.y.toFixed(4),zoom:+crop.zoom.toFixed(3),src:crop.src,version:cropSource(crop.src),...(crop.frame?{frame:crop.frame}:{})};
     if(action==="crop-cancel"){crop=null;cropHint="";render();toast("Кадрирование отменено.");return;}
     if(action==="crop-save-device"){crop=null;saveFrameDraft(d,{crop:value},`Черновик сохранён: свой кадр только для ${name}. Остальные адаптивы не изменились. Слайд в Content Manager пока прежний.`);return;}
     if(action==="crop-save-common"){

@@ -67,7 +67,12 @@
     const fit=format==="ready" || (options.reference && framing && mobile && preset==="B") ? "contain" : "cover";
     const img=asset?`<img class="creative-img" src="${escape(asset.src)}" alt="${escape(alt)}" width="${Number(asset.width)}" height="${Number(asset.height)}" style="object-position:${position};object-fit:${fit};background-color:${framing?.background||"transparent"}${crop&&crop.zoom>1?`;transform-origin:${position};transform:scale(${Number(crop.zoom)})`:""}">`:"";
     let photo=img||'<div class="missing-media">Выберите файл креатива</div>';
-    if(framing?.panorama&&!mobile&&preset!=="B"){
+    /* A crop made over the source panorama keeps its frame: the photo window starts where the panorama starts,
+       the image covers that window and moves inside it. */
+    const pano=img&&!mobile&&preset!=="B"&&crop?.frame==="panorama"?asset?.framing?.panorama:null;
+    if(pano){
+      photo=`<div class="source-panorama" style="background:${asset.framing.background}"><div class="pano-crop" style="left:${100*pano.x/1344}%;width:${100*pano.width/1344}%">${img}</div></div>`;
+    }else if(framing?.panorama&&!mobile&&preset!=="B"){
       const frame=framing.panorama;
       photo=`<div class="source-panorama" style="background:${framing.background}"><div style="left:${100*frame.x/1344}%;top:${100*frame.y/432}%;width:${100*frame.width/1344}%">${img}</div></div>`;
     }
