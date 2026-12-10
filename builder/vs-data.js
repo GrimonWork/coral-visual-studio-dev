@@ -12,6 +12,8 @@
     dataSource:"Гайд PDP · spec.json от 2026-11-26 (демо, без подтверждения владельца)",
     name:{ru:"Корал-Майн Сильвер",de:"Coral-Mine Silver"},
     pack:{ru:"3 пакета × 10 саше",de:"3 Beutel × 10 Sachets"},
+    /* Category path for the buyer preview. Not confirmed by the catalogue: check before release. */
+    catalogPath:{ru:["Все продукты","Активные компоненты","Минералы"],de:["Alle Produkte","Aktive Komponenten","Mineralien"],confirmed:false},
     form:"sachet",
     size:"Zip-пакет ≈ 8 × 11 см · саше ≈ 2,5 × 9 см",
     usage:["1 саше, не вскрывая, в 1,5 л воды","Через 5 минут вода готова","Приготовленную воду выпить в течение дня","1 саше в день: упаковки хватит на 30 дней"],

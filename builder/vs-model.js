@@ -16,6 +16,9 @@
       assetVersions:{},
       packshot:{source:{asset:"a-pack",version:"v1"},...D.placements["catalog-card"].defaults,box:null},
       catalog:{neighbors:{}},
+      /* Site-only framing of a frame in the 3:2 windows (cover and carousel). The square frame, its
+         approvals and the export kit do not depend on it. "auto" fits the product with a small margin below. */
+      siteCrops:{"fr-pack":{mode:"auto"}},
       series:{id:"s-2200-pdp",sku:"2200",template:"pdp-5",guideVersion:"гайд PDP 2026-11-26",order:D.frames.map(f=>f.id)},
       frames:{
         "fr-pack":{},
