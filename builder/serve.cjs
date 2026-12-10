@@ -3,7 +3,7 @@
   const {createServer}=require("node:http");
   const fs=require("node:fs");
   const path=require("node:path");
-  const types={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".jpg":"image/jpeg",".png":"image/png",".otf":"font/otf"};
+  const types={".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".jpg":"image/jpeg",".png":"image/png",".webp":"image/webp",".otf":"font/otf"};
   const fontFolders=[process.env.PROMO_FONT_DIR,
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA,"Microsoft","Windows","Fonts"),
     process.env.WINDIR && path.join(process.env.WINDIR,"Fonts")].filter(Boolean);
@@ -20,7 +20,7 @@
       target=fontFolders.map(dir=>path.join(dir,name)).find(file=>fs.existsSync(file));
       if(!target){res.writeHead(204);return res.end();}
     }else{
-      if(!/^\/(?:[a-z][\w.-]*|assets\/[a-z][\w.-]*)$/i.test(route)){res.writeHead(404);return res.end();}
+      if(!/^\/(?:[a-z][\w.-]*|assets\/[a-z][\w.-]*|assets\/series\/[a-z][\w-]*\/\d\d\.webp)$/i.test(route)){res.writeHead(404);return res.end();}
       target=path.join(__dirname,route);
     }
     const mime=types[path.extname(target)];
