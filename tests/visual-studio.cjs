@@ -649,6 +649,59 @@ async function approve(kind,comment=""){
     return `обложка: видно ${Math.round(before.before.desktop.share*100)}% → 100%, отступ ${Math.round(fit.after.desktop.below)} px; сетка 708/352 и 500/248; карусель 834 и 390 над названием; мобильная карточка 68/220/480/536/580; фото 2 → 3 → карточка 2; «Состав» и сосед в приложении; длина 1/3 → вся серия; порядок, тексты и согласования сохранены`;
   });
 
+  await step("Готовые серии из Figma: выбор товара, обложка и четыре кадра, упаковка на Desktop, последняя строка «Состава» на Mobile",async()=>{
+    await mode("lab");await object("gallery");await labStep("article",1200);
+    /* An earlier step searched for 2200: clear the search so the whole list is visible. */
+    await page.locator('[data-bind="vs.q"]').fill("");await wait(500);
+    try{return await figmaSeries();}finally{await page.evaluate(()=>{VS.state().ui.vs.product="2200";});await mode("cm");}
+  });
+  async function figmaSeries(){
+    const keep=()=>page.evaluate(()=>{const v=VS.state().data.vs;return JSON.stringify({order:v.series.order,frames:v.frames,decisions:v.decisions,alt:v.alt,packshot:v.packshot,siteCrops:v.siteCrops,submissions:v.submissions});});
+    const kept=await keep(),records=await page.evaluate(()=>JSON.stringify(VS.state().data.records));
+    const SERIES={"promarine-peptides":["1441","1444","1442","1445","1443"],"advanced-collagen":["1","2","3","4","5"],"hydro-boost":["01","02","03","04","05"],"skin-harmony":["01","02","03","04","05"],"promarine-tripeptides":["01","02","03","04","05"]};
+    const listed=await page.$$eval(".vs-prod",x=>x.map(b=>b.dataset.value));
+    ok(listed[0]==="2200"&&Object.keys(SERIES).every(id=>listed.includes(id)),"в селекторе нет серий: "+listed.join());
+    const notes=[];
+    for(const [id,layers] of Object.entries(SERIES)){
+      await click(`.vs-prod[data-value="${id}"]`,1000);
+      ok(/Галерея товара · /.test(await page.locator("#page-heading h1").textContent())&&!(await page.locator("#page-heading h1").textContent()).includes("2200"),"заголовок не сменился на товар "+id);
+      const src=await page.evaluate(id=>VSData.readySeries.find(r=>r.id===id).frames.map(f=>f.layer),id);
+      ok(src.length===5&&src.every((l,i)=>l.split(" ")[0]===layers[i]),`порядок слоёв ${id}: ${src.join(" → ")}`);
+      await click('.vs-controls [data-action="vs-step"][data-value="review"]',1800);
+      ok(await page.locator('.vs-steps [data-value="editor"]').isDisabled(),"редактор открыт для готовой серии");
+      await pv("channel","site");await pv("device","desktop",1500);
+      /* Cover and the four next frames, all loaded, in the order of the canvas. */
+      const grid=await page.$$eval(".pv-site .pv-grid img",x=>x.map(i=>({s:i.getAttribute("src"),ok:i.complete&&i.naturalWidth>0})));
+      ok(grid.length===5&&grid.every((g,i)=>g.ok&&g.s.endsWith(`/series/${id}/0${i+1}.webp`)),`сетка ${id}: `+JSON.stringify(grid));
+      ok(await page.locator(".pv-site .pv-cover").count()===1&&await page.locator(".pv-site .pv-tile").count()===4,"нет обложки и четырёх плиток");
+      const fit=await page.evaluate(()=>VS.coverFit());
+      ok(fit.after.desktop.share>.995&&fit.after.tablet.share>.995&&fit.after.desktop.below>=10,`упаковка ${id} не помещается в обложку: `+JSON.stringify(fit.after.desktop));
+      if(id==="advanced-collagen")await shot("43-figma-cover-desktop");
+      /* Mobile: the composition frame is opened from the carousel; its last line is inside the view. */
+      await pv("device","mobile",1500);
+      await click('.pv-car [data-pv="dot"][data-v="4"]',900);await click('.pv-car [data-pv-open="4"]',1200);
+      ok((await page.locator(".pv-lb .pv-lb-img img").getAttribute("src")).endsWith(`/series/${id}/05.webp`),"открыт не кадр «Состав»");
+      const last=await page.evaluate(()=>VS.lastLine()),lb=last.mobile.find(w=>w.key==="lb"),slide=last.mobile.find(w=>w.key==="slide");
+      ok(last.index===4&&lb.inside&&lb.below>=8,`последняя строка «Состава» ${id} вне раскрытого просмотра: `+JSON.stringify(lb));
+      const shown=await page.evaluate(()=>{const img=document.querySelector(".pv-lb-img img"),box=document.querySelector(".pv-lb-img").getBoundingClientRect(),r=img.getBoundingClientRect();
+        const ar=img.naturalWidth/img.naturalHeight,h=Math.min(r.height,r.width/ar);return {top:r.top+(r.height-h)/2,bottom:r.top+(r.height+h)/2,stageTop:box.top,stageBottom:box.bottom};});
+      ok(shown.top>=shown.stageTop-1&&shown.bottom<=shown.stageBottom+1,"кадр «Состав» не помещается в раскрытый просмотр");
+      if(id==="skin-harmony")await shot("43-figma-comp-mobile");
+      await click('.pv-lb [data-pv="lb-close"]',800);
+      /* App: the viewer with five thumbnails, «Состав» by its thumbnail. */
+      await pv("channel","app",1200);await click('.pv-app [data-pv-open="0"]',1000);
+      ok(await page.locator(".pv-thumbs button").count()===5,"в приложении не пять миниатюр");
+      await click('.pv-thumbs [data-v="4"]',1200);ok((await pvState()).app===4,"миниатюра «Состав» не открыла кадр");
+      await click('[data-pv="app-close"]',700);await pv("channel","site");
+      notes.push(`${id.replace(/-.*/,"")}: обложка ${fit.crop.w>1?"по высоте":"3:2"}, отступ ${Math.round(fit.after.desktop.below)} px; «Состав» ${lb.size} px, запас ${lb.below} px${slide.inside?"":" (в слайде — за краем)"}`);
+      await labStep("article",1000);
+    }
+    await click('.vs-prod[data-value="2200"]',1200);
+    ok((await page.locator("#page-heading h1").textContent()).includes("2200"),"заголовок 2200 не вернулся");
+    ok(await keep()===kept&&await page.evaluate(()=>JSON.stringify(VS.state().data.records))===records,"серия 2200 или черновики изменились");
+    return notes.join("; ");
+  }
+
   await step("Сцена на новый слайд 2200: визуал меняется, композиции остаются",async()=>{
     await object("banners");await click('[data-action="slide"][data-value="december-artichoke"]');
     await click('[data-action="vs-scene-pick"]',1500);await click('[data-action="vs-scene-try"][data-value="fr-inside"]',2500);
