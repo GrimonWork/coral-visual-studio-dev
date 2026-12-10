@@ -63,12 +63,16 @@
 
   /* ---------- framing of a square frame in a 3:2 window ---------- */
   /* Fit the product box: its width with side margins, its height within ~78% of the window,
-     and a small margin under the product (8% of the window height). */
+     and a small margin under the product (8% of the window height). A tall package does not fit a
+     3:2 part of the square: then the window shows more than the width of the square (w > 1, at most
+     the whole height at w = 1.5), centred, and the sides are filled with the colour of the frame edge. */
   function autoCrop(p){
     const side=.04,below=.08,above=.14;
-    let w=Math.max(p.width+2*side,p.height/(1-below-above)*1.5);w=Math.min(1,Math.max(.5,w));
+    let w=Math.max(p.width+2*side,p.height/(1-below-above)*1.5);w=Math.min(1.5,Math.max(.5,w));
+    /* A hair wider than the square is not worth side fields: take the square width. */
+    if(w>1&&w<1.03)w=1;
     const hh=w*2/3,cx=p.x+p.width/2;
-    const x=Math.min(1-w,Math.max(0,cx-w/2)),y=Math.min(1-hh,Math.max(0,p.y+p.height+below*hh-hh));
+    const x=w>1?(1-w)/2:Math.min(1-w,Math.max(0,cx-w/2)),y=Math.min(1-hh,Math.max(0,p.y+p.height+below*hh-hh));
     return {x,y,w};
   }
   function manualCrop(c,p){
@@ -93,7 +97,9 @@
     const c=cropOf(ctx,id);
     if(!c)return photo(ctx,id,1200);
     /* The window shows a part of the frame enlarged: the master size keeps the labels sharp. */
-    return `<span class="pv-crop" data-crop="${h(id)}">${ctx.pic(id,2000,"pv-img pv-img-crop").replace("<img ",`<img style="${cropStyle(c)}" `)}</span>`;
+    /* Wider than the square: fill the sides with the colour of the frame edges (plain studio background). */
+    const edge=c.w>1?ctx.edge?.(id):null,fill=edge?` style="background:linear-gradient(90deg,${h(edge[0])} 50%,${h(edge[1])} 50%)"`:"";
+    return `<span class="pv-crop${c.w>1?" pv-crop-fit":""}" data-crop="${h(id)}"${fill}>${ctx.pic(id,2000,"pv-img pv-img-crop").replace("<img ",`<img style="${cropStyle(c)}" `)}</span>`;
   }
 
   /* ---------- site ---------- */
@@ -115,7 +121,7 @@
     return `<div class="pv-info">
       <span class="pv-share-row">${ic("share",18)}Поделиться</span>
       <h1>${h(pr.name)}</h1>
-      <p class="pv-sku">#${h(pr.sku)}${pr.alt?", "+h(pr.alt):""} ${ic("copy",16)}<span class="pv-share-inline">${ic("share",16)}Поделиться</span></p>
+      <p class="pv-sku">${pr.sku?`#${h(pr.sku)}${pr.alt?", "+h(pr.alt):""} ${ic("copy",16)}`:`<span class="pv-nosku">Артикул не указан</span>`}<span class="pv-share-inline">${ic("share",16)}Поделиться</span></p>
       <p class="pv-line"><b>Форма выпуска:</b> ${h(pr.pack)}</p>
       <div class="pv-prices"><div class="pv-price"><span>Клубная цена</span><b>— ₽</b><i></i></div><div class="pv-price on"><span>Обычная цена</span><b>— ₽</b><i></i></div></div>
       <div class="pv-buy"><span class="pv-qty"><span>−</span><b>1</b><span>+</span></span><span class="pv-cart" aria-disabled="true">${ic("cart",22)}В корзину</span></div>
@@ -157,7 +163,7 @@
         <div class="pv-app-top" aria-hidden="true"><span class="pv-chip pv-chip-round">${ic("back",22)}</span><span class="pv-chip">${ic("share",22)}${ic("heart",22)}</span></div>
         <div class="pv-app-car"><div class="pv-track" tabindex="0" role="region" aria-roledescription="карусель" aria-label="Фото товара">${list.map((id,i)=>`<div class="pv-slide"><button type="button" class="pv-open" data-pv-open="${i}" data-frame="${id}" aria-label="Открыть фото ${i+1} из ${n}">${photo(ctx,id,1200)}</button></div>`).join("")}</div>
           ${n>1?`<div class="pv-app-dots" aria-hidden="true">${list.map((id,i)=>`<i aria-current="${i===idx}"></i>`).join("")}</div>`:""}</div>
-        <div class="pv-app-info"><h1>${h(pr.name)}</h1><p class="pv-sku"># ${h(pr.sku)}${pr.alt?", "+h(pr.alt):""}</p><p class="pv-line"><b>Форма выпуска:</b> ${h(pr.pack)}</p></div>
+        <div class="pv-app-info"><h1>${h(pr.name)}</h1><p class="pv-sku">${pr.sku?`# ${h(pr.sku)}${pr.alt?", "+h(pr.alt):""}`:`<span class="pv-nosku">Артикул не указан</span>`}</p><p class="pv-line"><b>Форма выпуска:</b> ${h(pr.pack)}</p></div>
       </div>
       <div class="pv-app-cta"${p.app!=null?" hidden":""}><span class="pv-app-cart" aria-disabled="true">${ic("cart",24)}Добавить в корзину</span></div>
       ${p.app!=null?viewer(ctx,p,list):""}
@@ -191,11 +197,12 @@
       <div class="pv-param"><span class="pv-param-label">Тест длины серии</span>${seg("length",opts,cur,"Тест длины серии")}
         <small>${cur?`Показаны первые ${cur} ${plural(cur)} из ${n}. Серия, порядок и статусы не меняются.`:"Показана вся серия в текущем порядке. 3 и 1 кадр — проверка навигации, только в превью."}</small></div>
       <div class="pv-param"><span class="pv-param-label">Масштаб</span>${seg("scale",[["fit","По ширине"],["1:1","1:1"]],p.scale,"Масштаб")}</div>
-      <p class="pv-mock-note">${p.channel==="app"
-        ?"Название и данные — артикул 2200. Кнопка «Добавить в корзину», «Избранное» и нижнее меню в прототипе не работают, системное окно «Поделиться» не открывается."
-        :`Название и данные — артикул 2200. Цены условные («— ₽»), корзина, поиск, меню и выбор города не работают.${ctx.product().pathConfirmed?"":" Категория в хлебных крошках не подтверждена каталогом — уточнить."}`}</p>
+      <p class="pv-mock-note">${h(source(ctx))} ${p.channel==="app"
+        ?"Кнопка «Добавить в корзину», «Избранное» и нижнее меню в прототипе не работают, системное окно «Поделиться» не открывается."
+        :`Цены условные («— ₽»), корзина, поиск, меню и выбор города не работают.${ctx.product().pathConfirmed?"":" Категория в хлебных крошках не подтверждена каталогом — уточнить."}`}</p>
     </section>`;
   }
+  function source(ctx){const pr=ctx.product();return pr.source||`Название и данные — артикул ${pr.sku}.`;}
   function scaleFor(p,avail){
     const d=p.channel==="app"?APP:SITE[p.device];
     if(p.scale==="1:1")return 1;
@@ -417,6 +424,15 @@
       add(readLevel(c.bodySize*k),`строки ${px(c.bodySize*k)} px · ${readWord(c.bodySize*k)}`);
       if(c.noteSize)add(readLevel(c.noteSize*k),`примечания ${px(c.noteSize*k)} px · ${readWord(c.noteSize*k)}`);
     }
+    if(m.lines){
+      /* Text inside a ready-made image: where its first and last lines are, and the height of the last line. */
+      const l=m.lines,lk=win.side/(l.h||1200),size=l.lastSize*lk;
+      if(l.top<win.y0-.002)add(win.fit==="contain"?"error":"warn",`верх текста за краем окна${win.fit==="contain"?"":" · виден в раскрытом просмотре"}`);
+      if(l.bottom>win.y1+.002)add(win.fit==="contain"?"error":"warn",`последняя строка за краем окна${win.fit==="contain"?"":" · видна в раскрытом просмотре"}`);
+      else add("ok",`последняя строка в окне · запас снизу ${Math.round((win.y1-l.bottom)*win.side)} px`);
+      add(readLevel(size),`последняя строка ${px(size)} px · ${readWord(size)}`);
+      return out;
+    }
     if(def.text==="embedded")add("info","текст внутри изображения — размер проверяется глазами");
     return out;
   }
@@ -428,7 +444,7 @@
     const crop=id=>cropOf(ctx,id);
     const rows=list.map((id,i)=>{
       const def=ctx.def(id),wins=windowsFor(p,i,crop(id));
-      const cells=wins.map(w=>{const f=inspect(def,ms[id],w);return `<li class="pv-a-${worst(f)}"><b>${h(w.label)} ${w.w} × ${w.h}${w.crop?" · кадр 3:2":""}</b><small>${f.filter(x=>x.level!=="ok"||/^(товар|текст|строки)/.test(x.text)).map(x=>h(x.text)).join(" · ")||"без замечаний"}</small></li>`;}).join("");
+      const cells=wins.map(w=>{const f=inspect(def,ms[id],w);return `<li class="pv-a-${worst(f)}"><b>${h(w.label)} ${w.w} × ${w.h}${w.crop?" · кадр 3:2":""}</b><small>${f.filter(x=>x.level!=="ok"||/^(товар|текст|строки|последняя)/.test(x.text)).map(x=>h(x.text)).join(" · ")||"без замечаний"}</small></li>`;}).join("");
       return `<div class="pv-a-frame"><span class="slide-index">${String(i+1).padStart(2,"0")}</span><b>${h(def.title)}</b><ul>${cells}</ul></div>`;
     }).join("");
     /* Fixed windows the review names, wherever the frame sits in the order. */
