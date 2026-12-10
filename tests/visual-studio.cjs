@@ -48,6 +48,8 @@ async function role(r){const sel=page.locator('#vs-root [data-bind="vs.role"]');
 async function labStep(stp,delay=1500){await click(`.vs-steps [data-action="vs-step"][data-value="${stp}"]`,delay);}
 async function acceptAll(){for(let i=0;i<8;i++){const b=page.locator('#vs-inspector [data-action="vs-approve"]:not([disabled])');if(!await b.count())break;await b.first().click();await wait(900);}}
 async function applyVariant(id){await labStep("variants",2000);await click(`[data-action="vs-pick"][data-value="${id}"]`,1500);await click('.vs-controls [data-action="vs-variant"]',1500);}
+async function pv(key,value,delay=900){await click(`[data-pv="${key}"][data-v="${value}"]`,delay);}
+const pvState=()=>page.evaluate(()=>VS.state().ui.vs.pv);
 async function approve(kind,comment=""){
   const sel=`[data-action="vs-approve"][data-value*="|${kind}|"]`;
   if(await page.locator(sel).isDisabled())return;
@@ -420,11 +422,12 @@ async function approve(kind,comment=""){
     return `${path.basename(p)} · ${b.readUInt32BE(16)}×${b.readUInt32BE(20)} · ${Math.round(b.length/1024)} КБ`;
   });
 
-  await step("Мобильная серия и редактор кадра для отчёта",async()=>{
+  await step("Превью покупателя и редактор кадра для отчёта",async()=>{
     await object("gallery");await click('[data-action="vs-screen"][data-value="series"]',1000);
-    await click('[data-action="vs-view"][data-value="mobile"]',2000);await shot("12-mobile-series");
-    await click('[data-action="vs-mobile-go"][data-value="2"]',1200);await shot("12-mobile-series-facts");
-    await click('[data-action="vs-view"][data-value="desktop"]',1500);await shot("12-pdp-desktop");
+    await click('[data-action="vs-view"][data-value="buyer"]',2500);
+    await pv("channel","site");await pv("device","desktop",1800);await shot("12-buyer-site-desktop");
+    await pv("device","mobile",1500);await shot("12-buyer-site-mobile");
+    await pv("channel","app",1500);await shot("12-buyer-app");await pv("channel","site");await pv("device","desktop");
     await click('[data-action="vs-view"][data-value="frames"]',800);
     await mode("lab");await labStep("variants",2500);await shot("13-facts-variants-vs-reference");
     await frame("fr-facts","layers");await shot("13-frame-layers");
@@ -539,17 +542,73 @@ async function approve(kind,comment=""){
     const btnOff=page.locator('[data-action="vs-bg-off"]');
     if(!(await btnOff.isDisabled())){await click('[data-action="vs-bg-off"]',1800);ok(/Окружение скрыто/.test(await page.locator(".vs-frame-view figcaption").innerText()),"фон не скрыт");await shot("30-facts-background-off");await click('[data-action="vs-bg-off"]',1200);}
     await mode("cm");await object("gallery");await click('[data-action="vs-screen"][data-value="series"]',1000);
-    await click('[data-action="vs-view"][data-value="mobile"]',2000);
-    const strip=page.locator(".vs-phone-strip");await strip.focus();
+    await click('[data-action="vs-view"][data-value="buyer"]',2000);await pv("channel","site");await pv("device","mobile",1200);
+    const strip=page.locator(".pv-car .pv-track");await strip.focus();
     await page.keyboard.press("Home");await wait(900);
     await page.keyboard.press("ArrowRight");await wait(900);await page.keyboard.press("ArrowRight");await wait(900);
-    const idx=await page.evaluate(()=>VS.state().ui.vs.mobileIndex);
+    const idx=(await pvState()).idx;
     ok(idx===2,"стрелки не листают серию: "+idx);
     await page.keyboard.press("End");await wait(900);
-    ok(await page.evaluate(()=>VS.state().ui.vs.mobileIndex)===4,"End не ведёт к последнему кадру");
+    ok((await pvState()).idx===4,"End не ведёт к последнему кадру");
     await page.keyboard.press("Home");await wait(900);
     await click('[data-action="vs-view"][data-value="frames"]',800);
     return `${await btnOff.count()?"фон выключается":"—"}; стрелки → кадр ${idx+1}, End → 5`;
+  });
+
+  await step("Превью покупателя: окна сайта, раскрытый просмотр, приложение, 1/3/5 кадров, порядок",async()=>{
+    await mode("lab");await object("gallery");await labStep("review",2500);
+    const key=()=>page.evaluate(()=>{const s=VS.state();return JSON.stringify({vs:s.data.vs,records:s.data.records,frameLab:s.data.frameLab,uploads:Object.keys(s.data.uploads||{}),quality:s.ui.vs.quality});});
+    const before=await key();
+    const size=sel=>page.evaluate(sel=>[...document.querySelectorAll(sel)].filter(e=>e.getClientRects().length).map(e=>e.offsetWidth+"x"+e.offsetHeight).join(),sel);
+    await pv("channel","site");await pv("count","5");
+    await pv("device","desktop",1500);let g=await size(".pv-open");ok(g==="708x472,352x352,352x352,352x352,352x352","Desktop 1440: "+g);
+    await pv("device","tabletL",1200);g=await size(".pv-open");ok(g==="500x333,248x248,248x248,248x248,248x248","Tablet 1024: "+g);
+    await pv("device","tabletP",1200);g=await size(".pv-open");ok(g===Array(5).fill("834x556").join(),"Tablet 834: "+g);
+    await pv("device","mobile",1200);g=await size(".pv-open");ok(g===Array(5).fill("390x260").join(),"Mobile 390: "+g);
+    /* Mobile: swipe to photo 2 → open → arrow to 3 → close → the card still shows photo 2. */
+    const track=page.locator(".pv-car .pv-track");await track.scrollIntoViewIfNeeded();const b=await track.boundingBox();
+    await page.mouse.move(b.x+b.width*.8,b.y+b.height/2);await page.mouse.down();await page.mouse.move(b.x+b.width*.15,b.y+b.height/2,{steps:10});await page.mouse.up();await wait(1000);
+    ok((await pvState()).idx===1,"свайп не перелистнул на фото 2");
+    ok(await page.locator('.pv-car .pv-dots button[aria-current="true"]').getAttribute("data-v")==="1","активная точка не сменилась");
+    await click('.pv-car [data-pv-open="1"]',900);
+    ok(await page.locator(".pv-lb").isVisible(),"раскрытый просмотр не открылся");
+    await page.keyboard.press("ArrowRight");await wait(800);ok((await pvState()).lb===2,"стрелка не листает просмотр");
+    await shot("40-buyer-mobile-lightbox");
+    await page.keyboard.press("Escape");await wait(900);
+    const s1=await pvState(),slide=await page.evaluate(()=>{const t=document.querySelector(".pv-car .pv-track");return Math.round(t.scrollLeft/t.clientWidth);});
+    const focus=await page.evaluate(()=>document.activeElement.getAttribute("aria-label"));
+    ok(s1.lb===null&&s1.idx===1&&slide===1,"после закрытия карточка не на фото 2");
+    ok(focus==="Открыть изображение 2 из 5","фокус не вернулся к фото 2: "+focus);
+    /* App: viewer with thumbnails, bottom navigation stays. */
+    await pv("channel","app",1500);
+    await click('.pv-app [data-pv-open="0"]',900);await click('[data-pv="app-thumb"][data-v="3"]',1000);
+    ok((await pvState()).app===3&&await page.locator('.pv-thumbs [aria-current="true"]').getAttribute("data-v")==="3","миниатюра не выбрала кадр 4");
+    ok(await page.locator(".pv-tabbar").isVisible(),"нижнее меню приложения скрыто");
+    await shot("41-buyer-app-viewer");
+    await click('[data-pv="app-close"]',800);ok(!(await page.locator(".pv-viewer").count()),"просмотр приложения не закрылся");
+    /* 1, 3 and 5 frames: one photo has no navigation. */
+    for(const c of [1,3,5]){await pv("count",String(c),900);
+      ok(await page.locator(".pv-app .pv-slide").count()===c,"кадров в приложении ≠ "+c);
+      ok(await page.locator(".pv-app-dots").count()===(c>1?1:0),"точки при "+c+" кадрах");}
+    await pv("count","1");await click('.pv-app [data-pv-open="0"]',800);ok(!(await page.locator(".pv-thumbs").count()),"миниатюры при одном кадре");await click('[data-pv="app-close"]',600);
+    await pv("channel","site");await pv("device","mobile",1000);ok(!(await page.locator(".pv-car .pv-dots").count()),"точки карусели при одном кадре");
+    await pv("device","desktop",1200);ok(await size(".pv-open")==="708x472","одна обложка на Desktop");
+    await click('.pv-grid [data-pv-open="0"]',800);ok(!(await page.locator(".pv-lb-prev,.pv-lb-next,.pv-lb-dots").count()),"стрелки и точки при одном кадре");
+    await page.keyboard.press("Escape");await wait(500);await pv("count","5");
+    ok(await key()===before,"переключение устройства, канала или просмотра изменило данные проекта");
+    /* A new order shows on both channels. */
+    await labStep("storyboard",1800);await click('[data-action="vs-select"][data-value="fr-comp"]',700);await click('[data-action="vs-move"][data-value="fr-comp:-1"]',1500);
+    const want=await page.evaluate(()=>VS.state().data.vs.series.order.join());
+    await labStep("review",2200);await pv("channel","site");await pv("device","desktop",1000);
+    const site=await page.evaluate(()=>[...document.querySelectorAll(".pv-grid [data-frame]")].map(e=>e.dataset.frame).join());
+    await pv("channel","app",1200);const app=await page.evaluate(()=>[...document.querySelectorAll(".pv-app [data-frame]")].map(e=>e.dataset.frame).join());
+    ok(site===want&&app===want,`порядок ${want} · сайт ${site} · приложение ${app}`);
+    await labStep("storyboard",1500);await click('[data-action="vs-select"][data-value="fr-comp"]',700);await click('[data-action="vs-move"][data-value="fr-comp:1"]',1500);
+    await labStep("review",1500);await pv("channel","site");
+    const audit=await page.locator("[data-pv-audit]").textContent();
+    ok(/Контрольные окна/.test(audit)&&/обрезан/.test(audit),"нет проверки по окнам");
+    await mode("cm");
+    return `сетка 708/352 и 500/248, карусель 834×556 и 390×260; фото 2 → просмотр 3 → карточка 2; порядок ${want.split(",").length} кадров в обоих каналах; данные не изменились`;
   });
 
   await step("Сцена на новый слайд 2200: визуал меняется, композиции остаются",async()=>{
