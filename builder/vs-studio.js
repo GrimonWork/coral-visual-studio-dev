@@ -35,8 +35,10 @@
   function attach(api){host=api;}
   function ensureUI(u){u.object??="banners";u.vs={...defaults(),...u.vs};if(!V.frameDef(u.vs.frame))u.vs.frame="fr-facts";if(!CM_ROLES.includes(u.vs.role))u.vs.role="marketer";if(!STEPS.some(([k])=>k===u.vs.step))u.vs.step="article";
     if(!["frames","buyer"].includes(u.vs.view))u.vs.view="buyer";delete u.vs.mobileIndex;P.ensure(u.vs);
-    /* #preview opens the buyer preview of the gallery in Design Lab (step «Проверка»). */
-    if(!hashUsed&&typeof location!=="undefined"&&location.hash==="#preview"){hashUsed=true;u.object="gallery";u.mode="lab";u.vs.step="review";}
+    /* #preview opens the buyer preview of the gallery in Design Lab (step «Проверка»);
+       #preview/<series> opens a ready-made series from Figma, e.g. #preview/hydro-boost. */
+    const hash=typeof location!=="undefined"?location.hash:"",m=/^#preview(?:\/([\w-]+))?$/.exec(hash);
+    if(!hashUsed&&m){hashUsed=true;u.object="gallery";u.mode="lab";u.vs.step="review";u.vs.product=m[1]&&(D.readySeries||[]).some(r=>r.id===m[1])?m[1]:"2200";}
     return u;}
   /* Gallery route in Design Lab, after the sketch: one primary action per step. */
   const STEPS=[["article","Артикул"],["storyboard","Раскадровка"],["editor","Редактор"],["variants","Варианты"],["review","Проверка"],["export","Экспорт"]];
