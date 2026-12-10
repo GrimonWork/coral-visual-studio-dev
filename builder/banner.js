@@ -47,7 +47,7 @@
     const {device,locale}=ui;
     const common=M.layout(record,device);
     const preset=options.preset||common.preset,format=options.format||common.format;
-    const effect={...M.effectFor(data,record,device,preset,options.draft),...options.effect};
+    const effect={...M.effectFor(data,record,device,preset,options.draft,options.reference),...options.effect};
     const visibleWarning=record.warningMarkets?.[ui.country]??record.showWarning;
     const key=format==="ready"?common["ready_"+locale]:common.photo;
     const asset=M.assetFor(data,key,device,preset,format);
