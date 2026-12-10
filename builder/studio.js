@@ -199,7 +199,7 @@
       scale.style.transform=`scale(${factor})`;paper.style.width=ui.width*factor+"px";paper.style.height=Number(scale.dataset.height)*factor+"px";
       const article=scale.querySelector(".banner"),view=scale.dataset.view,preset=lab()?ui.labPreset:M.layout(r,ui.device).preset,vr=viewRecord(r,view);
       fitCreative(article,vr,view);
-      const effect={...M.effectFor(data,r,ui.device,preset,lab()&&view!=="ref"),...variation(view)};
+      const effect={...M.effectFor(data,vr,ui.device,preset,lab()&&view!=="ref",view==="ref"),...variation(view)};
       const report=document.createElement("div");report.className="review-metrics";wrapper.after(report);
       const inspect=()=>{
         if(!scale.isConnected)return;
@@ -312,7 +312,7 @@
     const sequence=changed;saving=true;renderHeader();
     try{revision=await M.save(structuredClone(data),{...ui},revision);if(sequence===changed)dirty=false;toast(note||"Кампания и лабораторные черновики сохранены в этом браузере.");}
     catch(error){toast(error.message||"Не удалось сохранить локальный черновик.");}
-    finally{saving=false;renderHeader();}
+    finally{saving=false;renderHeader();const st=$("[data-draft-state]");if(st&&!dirty)st.textContent="сохранён";}
   }
   function dialogContent(title,content,wide=false){
     const dialog=$("#dialog");
@@ -447,6 +447,28 @@
   }
   /* ---------- frame drafts: Design Lab saves and hands over a version, Content Manager applies it to the slide ---------- */
   const FRAME_KEYS=["crop","focus"];
+  /* Composition parameters of Design Lab travel with the frame: what the designer changed for the preset the slide uses
+     on each device (discount hierarchy, offer position, effect). Bookkeeping keys of the lab stay behind. */
+  const EFFECT_META=["referenceVersion","testedWidth","testedLocale","sourceNode"];
+  const EFFECT_LABEL={order:{benefit:"скидка выше заголовка",title:"заголовок выше скидки"}};
+  const mergeEffects=(base,patch)=>{const out=structuredClone(base||{});for(const [k,v] of Object.entries(patch||{}))out[k]={...out[k],...structuredClone(v)};return out;};
+  /* Only the composition parameters edited while this variant was open travel with it:
+     earlier lab experiments stay in Design Lab until they are edited again. */
+  function labEffects(r){
+    const out={},draft=frameDraft(r.id),v=framed(r,draft?.targets),keys=draft?.effectKeys||[];
+    for(const d of Object.keys(M.DEVICES)){
+      const p=M.layout(v,d).preset,patch=data.drafts[M.draftKey(r.id,d,p)];if(!patch||!keys.includes(d+"/"+p))continue;
+      const clean=Object.fromEntries(Object.entries(patch).filter(([k])=>!EFFECT_META.includes(k)));
+      if(Object.keys(clean).length)out[d+"/"+p]=structuredClone(clean);
+    }
+    return out;
+  }
+  /* A change of composition parameters in Design Lab makes the variant a new draft (after a hand-over too). */
+  function touchVariant(r){
+    const draft=fl().drafts[r.id]??={targets:{},saved:null,sent:null,edited:false},key=ui.device+"/"+ui.labPreset;
+    draft.effectKeys??=[];if(!draft.effectKeys.includes(key))draft.effectKeys.push(key);
+    draft.edited=true;draft.saved=new Date().toISOString();
+  }
   const FOCUS_LABEL={source:"кадр из источника",start:"фокус к началу кадра",center:"фокус по центру",end:"фокус к концу кадра",left:"фокус слева",right:"фокус справа"};
   const fl=()=>data.frameLab??={drafts:{},sent:[]};
   const frameDraft=(id=ui.id)=>data.frameLab?.drafts[id];
@@ -459,21 +481,32 @@
       for(const k of FRAME_KEYS)if(Object.hasOwn(patch,k)){if(patch[k]===null)delete dst[k];else dst[k]=structuredClone(patch[k]);}
     }
   }
-  function framed(record,targets){
-    if(!record||!targets)return record;
+  function framed(record,targets,effects){
+    if(!record||(!targets&&!effects))return record;
     const copy={...record,common:{...record.common},overrides:Object.fromEntries(Object.entries(record.overrides).map(([k,v])=>[k,{...v}]))};
-    patchFrame(copy,targets);return copy;
+    patchFrame(copy,targets);if(effects)copy.effects=mergeEffects(record.effects,effects);return copy;
   }
   function viewRecord(record,view){
-    if(view==="sent")return framed(record,pendingFrame(record.id)?.targets);
+    if(view==="sent"){const s=pendingFrame(record.id);return framed(record,s?.targets,s?.effects);}
     if(lab()&&view!=="ref")return framed(record,frameDraft(record.id)?.targets);
     return record;
   }
   /* A manual crop overrides the focus, so the focus only counts where no crop applies. */
-  function frameOf(record,device){const l=M.layout(record,device),crop=l.crop?.src===l.photo?l.crop:null;return {crop,focus:crop?null:l.focus};}
-  function frameLabel(f){return f.crop?`ручной кадр ×${f.crop.zoom.toFixed(2)} · X ${Math.round(f.crop.x*100)}% · Y ${Math.round(f.crop.y*100)}%`:FOCUS_LABEL[f.focus]||"по фокусу";}
-  function frameChanges(record,targets){
-    const next=framed(record,targets);
+  function frameOf(record,device){
+    const l=M.layout(record,device),crop=l.crop?.src===l.photo?l.crop:null,base=M.baseEffect(l.preset,device),e=record.effects?.[device+"/"+l.preset]||{};
+    const effect=Object.fromEntries(Object.entries(e).filter(([k,v])=>JSON.stringify(v)!==JSON.stringify(base[k])));
+    return {crop:crop&&{x:crop.x,y:crop.y,zoom:crop.zoom,src:crop.src,frame:crop.frame},focus:crop?null:l.focus,effect,device};
+  }
+  function frameLabel(f){
+    const parts=[f.crop?`ручной кадр ×${f.crop.zoom.toFixed(2)} · X ${Math.round(f.crop.x*100)}% · Y ${Math.round(f.crop.y*100)}%`:FOCUS_LABEL[f.focus]||"по фокусу"];
+    const e=f.effect||{},rest=Object.keys(e).filter(k=>!["order","position"].includes(k));
+    if(e.order)parts.push(EFFECT_LABEL.order[e.order]||e.order);
+    if(e.position)parts.push(f.device==="mobile"?{start:"оффер сверху",end:"оффер снизу"}[e.position]||e.position:{start:"текст слева",end:"текст справа",stack:"фото над текстом"}[e.position]||e.position);
+    if(rest.length)parts.push(`параметры эффекта: ${rest.length}`);
+    return parts.join(" · ");
+  }
+  function frameChanges(record,targets,effects){
+    const next=framed(record,targets,effects);
     return Object.entries(M.DEVICES).map(([d,def])=>{const a=frameOf(record,d),b=frameOf(next,d);return {device:d,name:def.name,same:JSON.stringify(a)===JSON.stringify(b),before:a,after:b};});
   }
   function changesHTML(list){
@@ -481,13 +514,13 @@
   }
   function frameLabBlock(r){
     if(!r||M.layout(r,ui.device).format==="ready")return "";
-    const draft=frameDraft(r.id),view=framed(r,draft?.targets),d=ui.device,name=M.DEVICES[d].name;
+    const draft=frameDraft(r.id),effects=labEffects(r),view=framed(r,draft?.targets),d=ui.device,name=M.DEVICES[d].name;
     const scope=ui.frameScope==="common"?"common":"device",lv=scope==="common"?view.common:M.layout(view,d);
     const sent=draft?.sent?fl().sent.find(s=>s.id===draft.sent):null;
-    const changes=draft?frameChanges(r,draft.targets):[],any=changes.some(c=>!c.same),handed=sent&&!draft.edited;
+    const changes=draft||Object.keys(effects).length?frameChanges(r,draft?.targets,effects):[],any=changes.some(c=>!c.same),handed=sent&&!draft?.edited;
     const status=!draft||!any?`<p class="micro">Черновика нет: Content Manager показывает текущий кадр слайда.</p>`
       :handed?`<p class="frame-status sent">${icon("check",15)} Вариант №${sent.n} передан в Content Manager ${stamp(sent.date)} · ${sent.status==="applied"?"применён к слайду":"ждёт «Применить к слайду»"}</p>`
-      :`<p class="frame-status draft">${icon("save",15)} Черновик сохранён ${stamp(draft.saved)}${sent?` · изменён после передачи №${sent.n}`:""}. Слайд в Content Manager пока не изменился.</p>`;
+      :`<p class="frame-status draft">${icon("save",15)} <span>Черновик <span data-draft-state>${dirty?"изменён, не сохранён":"сохранён"}</span> ${stamp(draft?.saved)}${sent?` · изменён после передачи №${sent.n}`:""}. Слайд в Content Manager пока не изменился.</span></p>`;
     return block("Кадр · черновик",
       `<div class="segment fill" role="group" aria-label="Что меняет черновик">${btn("frame-scope","Только "+name,{value:"device",pressed:scope==="device"})}${btn("frame-scope","Общий кадр",{value:"common",pressed:scope==="common"})}</div>
       <p class="micro">${scope==="device"?`Правка касается только ${name}. Остальные адаптивы не меняются.`:"Общий кадр видят все адаптивы, у которых нет своего кадра."}</p>`
@@ -500,7 +533,7 @@
   /* Content Manager: the handed-over version is shown next to the current slide until it is applied. */
   function frameStrip(){
     const r=selected(),s=r&&pendingFrame(r.id);if(!s)return "";
-    const changes=frameChanges(r,s.targets),changed=changes.filter(c=>!c.same),here=changed.some(c=>c.device===ui.device);
+    const changes=frameChanges(r,s.targets,s.effects),changed=changes.filter(c=>!c.same),here=changed.some(c=>c.device===ui.device);
     const views={both:"Рядом",sent:"Вариант",cm:"Сейчас"},current=views[ui.frameView]?ui.frameView:"both";
     return `<div class="frame-strip" role="region" aria-label="Кадр из Design Lab"><div class="frame-strip-head"><b>${icon("lab",16)} Кадр из Design Lab · вариант №${s.n}</b><small>${h(s.author)} · ${stamp(s.date)} · меняет: ${h(changed.map(c=>c.name).join(", ")||"ничего")}</small></div>
       ${changesHTML(changes)}
@@ -520,12 +553,14 @@
     if(action==="frame-scope"){ui.frameScope=value;renderInspector();return;}
     if(action==="frame-view"){ui.frameView=value;render();return;}
     if(action==="frame-revert"){saveFrameDraft(d,{crop:null},`Черновик: ${name} вернётся к общему кадру. Сохранено в этом браузере.`);return;}
-    if(action==="frame-discard"){delete fl().drafts[r.id];crop=null;mark();render();void persist("Черновик кадра сброшен. Слайд не изменился.");return;}
+    if(action==="frame-discard"){
+      for(const k of Object.keys(labEffects(r)))delete data.drafts[r.id+"/"+k];
+      delete fl().drafts[r.id];crop=null;mark();render();void persist("Черновик кадра и параметров композиции сброшен. Слайд не изменился.");return;}
     if(action==="frame-send"){
-      const draft=frameDraft(r.id);if(!draft)return;
-      const changed=frameChanges(r,draft.targets).filter(c=>!c.same);if(!changed.length){toast("В черновике нет отличий от слайда.");return;}
+      const draft=fl().drafts[r.id]??={targets:{},saved:new Date().toISOString(),sent:null,edited:true},effects=labEffects(r);
+      const changed=frameChanges(r,draft.targets,effects).filter(c=>!c.same);if(!changed.length){toast("В черновике нет отличий от слайда.");return;}
       for(const s of fl().sent)if(s.record===r.id&&s.status==="sent")s.status="replaced";
-      const sub={id:"frame-"+Date.now(),n:fl().sent.filter(s=>s.record===r.id).length+1,record:r.id,targets:structuredClone(draft.targets),changed:changed.map(c=>c.device),date:new Date().toISOString(),author:"Дизайнер (демо)",status:"sent"};
+      const sub={id:"frame-"+Date.now(),n:fl().sent.filter(s=>s.record===r.id).length+1,record:r.id,targets:structuredClone(draft.targets),effects,changed:changed.map(c=>c.device),date:new Date().toISOString(),author:"Дизайнер (демо)",status:"sent"};
       fl().sent.push(sub);draft.sent=sub.id;draft.edited=false;crop=null;
       ui.mode="cm";ui.tab="layout";ui.frameView="both";
       if(!sub.changed.includes(d)){ui.device=sub.changed[0];ui.width=M.DEVICES[ui.device].width;}
@@ -534,8 +569,8 @@
     if(action==="frame-return"){ui.mode="lab";ui.labPreset=M.layout(r,d).preset;render();return;}
     if(action==="frame-apply"){
       const s=pendingFrame(r.id);if(!s)return;
-      const changes=frameChanges(r,s.targets);
-      patchFrame(r,s.targets);s.status="applied";s.applied=new Date().toISOString();s.appliedBy="Контент-менеджер (демо)";
+      const changes=frameChanges(r,s.targets,s.effects);
+      patchFrame(r,s.targets);if(s.effects&&Object.keys(s.effects).length)r.effects=mergeEffects(r.effects,s.effects);s.status="applied";s.applied=new Date().toISOString();s.appliedBy="Контент-менеджер (демо)";
       const draft=frameDraft(r.id);if(draft?.sent===s.id&&!draft.edited)delete fl().drafts[r.id];
       const changed=changes.filter(c=>!c.same).map(c=>c.name),kept=changes.filter(c=>c.same).map(c=>c.name);
       mark();render();void persist(`Вариант №${s.n} применён к слайду «${r.name}»: ${changed.join(", ")}.${kept.length?" Без изменений: "+kept.join(", ")+".":""} Сохранено в этом браузере.`);
@@ -687,8 +722,8 @@
         changeEffect(["stop",stop,channel],reference,false);
         break;
       }
-      case "reset-effect": {const key=M.draftKey(r.id,ui.device,ui.labPreset);if(data.drafts[key]){delete data.drafts[key][value];if(!Object.keys(M.baseEffect(ui.labPreset,ui.device)).some(k=>Object.hasOwn(data.drafts[key],k)))delete data.drafts[key];}mutation();break;}
-      case "reset-draft": delete data.drafts[M.draftKey(r.id,ui.device,ui.labPreset)];mutation();break;
+      case "reset-effect": {const key=M.draftKey(r.id,ui.device,ui.labPreset);touchVariant(r);if(data.drafts[key]){delete data.drafts[key][value];if(!Object.keys(M.baseEffect(ui.labPreset,ui.device)).some(k=>Object.hasOwn(data.drafts[key],k)))delete data.drafts[key];}mutation();break;}
+      case "reset-draft": delete data.drafts[M.draftKey(r.id,ui.device,ui.labPreset)];touchVariant(r);mutation();break;
       case "choose-asset": {const key=selectedLayout().format==="ready"?"ready_"+ui.locale:"photo";closeDialog();changeLayout(key,value);break;}
       case "create": {const record=M.makeRecord(value);record.order=Math.max(0,...data.records.map(x=>x.order))+100;data.records.push(record);ui.subset="all";ui.id=record.id;ui.scope="common";ui.tab="copy";ui.labPreset=record.common.preset;closeDialog();mutation();break;}
       case "confirm-remove": data.records=data.records.filter(x=>x.id!==r.id);for(const key of Object.keys(data.drafts))if(key.startsWith(r.id+"/"))delete data.drafts[key];if(data.frameLab)delete data.frameLab.drafts[r.id];if(!M.deckRecords(data,ui.subset).length)ui.subset="all";selectInDeck();closeDialog();mutation();break;
@@ -711,7 +746,7 @@
       const i=Number(path[1]),j=Number(path[2]);stops[i][j]=Number(value);patch.stops=stops;
     }else patch[path[1]]=value;
     Object.assign(patch,{referenceVersion:r.layoutVersion,testedWidth:ui.width,testedLocale:ui.locale,sourceNode:ui.device==="tablet"?M.sources.tablet:M.sources[ui.labPreset][ui.device]});
-    data.drafts[key]=patch;mark();refreshStage();if(!live)renderInspector();
+    data.drafts[key]=patch;touchVariant(r);mark();refreshStage();if(!live)renderInspector();
     else {const reset=$('[data-action="reset-draft"]');if(reset)reset.disabled=false;}
   }
   function bind(input,live){

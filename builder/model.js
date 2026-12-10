@@ -129,8 +129,10 @@
       split:36.01,radius:mobile?16:20,crossSize:100,copyWidth:100,gradientSize:"fixed",feather:36,order:"title"};
   }
   function draftKey(id,device,preset){return [id,device,preset].join("/");}
-  function effectFor(data,record,device,preset,withDraft){
-    return {...baseEffect(preset,device),...(withDraft?data.drafts[draftKey(record.id,device,preset)]:{})};
+  /* Base preset → what Content Manager applied to the slide (record.effects["device/preset"]) → the Design Lab
+     draft on top. The E5 reference stays the base preset. */
+  function effectFor(data,record,device,preset,withDraft,reference=false){
+    return {...baseEffect(preset,device),...(reference?{}:record.effects?.[device+"/"+preset]||{}),...(withDraft?data.drafts[draftKey(record.id,device,preset)]:{})};
   }
   function assetFor(data,key,device,preset,format){
     const asset=data.uploads[key]||window.PROMO_ASSETS?.[key];
