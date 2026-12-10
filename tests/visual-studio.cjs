@@ -44,6 +44,10 @@ async function save(){await click('[data-action="save"]',900);}
 async function object(o){await click(`[data-action="object"][data-value="${o}"]`,1200);}
 async function mode(m){await click(`#appbar [data-action="mode"][data-value="${m}"]`,700);}
 async function frame(id,tab){await click(`[data-action="vs-frame"][data-value="${id}"]`,900);if(tab)await click(`[data-action="vs-tab"][data-value="${tab}"]`,900);}
+async function role(r){const sel=page.locator('#vs-root [data-bind="vs.role"]');if(await sel.count()&&await sel.inputValue()!==r){await sel.selectOption(r);await wait(600);}}
+async function labStep(stp,delay=1500){await click(`.vs-steps [data-action="vs-step"][data-value="${stp}"]`,delay);}
+async function acceptAll(){for(let i=0;i<8;i++){const b=page.locator('#vs-inspector [data-action="vs-approve"]:not([disabled])');if(!await b.count())break;await b.first().click();await wait(900);}}
+async function applyVariant(id){await labStep("variants",2000);await click(`[data-action="vs-pick"][data-value="${id}"]`,1500);await click('.vs-controls [data-action="vs-variant"]',1500);}
 async function approve(kind,comment=""){
   const sel=`[data-action="vs-approve"][data-value*="|${kind}|"]`;
   if(await page.locator(sel).isDisabled())return;
@@ -130,7 +134,7 @@ async function approve(kind,comment=""){
     const idx=cards.indexOf("2200");
     ok(changed[idx],"карточка 2200 не изменилась");
     ok(changed.filter(Boolean).length===1,"изменились соседние карточки");
-    await approve("visual","Масштаб по сетке подходит");
+    await mode("lab");await approve("visual","Масштаб по сетке подходит");await mode("cm");
     await shot("02-catalog-grid");
     for(const s of ["mobile","search","reco"]){await click(`[data-action="vs-surface"][data-value="${s}"]`,900);await shot("02-catalog-"+s);}
     await click('[data-action="vs-surface"][data-value="grid"]',900);
@@ -138,18 +142,17 @@ async function approve(kind,comment=""){
   });
 
   await step("Фон кадра 3 меняет только фон",async()=>{
-    await object("gallery");await mode("cm");await frame("fr-facts","checks");
-    await approve("visual","Сцена подходит");await approve("text","Текст сверен с гайдом");
+    await object("gallery");await mode("lab");await frame("fr-facts","checks");await approve("visual","Сцена подходит");
+    await mode("cm");await role("marketer");await frame("fr-facts","checks");await approve("text","Текст сверен с гайдом");
     const h=()=>page.evaluate(()=>{const v=VS.state().data.vs;return {layers:VSModel.layerHashes(v,"fr-facts"),text:VSModel.textHash(v,"fr-facts","ru"),others:["fr-pack","fr-inside","fr-howto","fr-comp"].map(id=>VSModel.visualHash(v,id))};});
     const a=await h();
-    await mode("lab");await click('[data-action="vs-tab"][data-value="variants"]',1200);
-    await click('[data-action="vs-variant"][data-value="var-oak"]',1500);
+    await mode("lab");await applyVariant("var-oak");
     const b=await h();
     ok(a.layers.background!==b.layers.background,"фон не изменился");
     ok(a.layers.pack===b.layers.pack&&a.layers.substrate===b.layers.substrate,"изменились упаковка или подложка");
     ok(a.text===b.text,"изменился текст");
     ok(JSON.stringify(a.others)===JSON.stringify(b.others),"изменились другие кадры");
-    await mode("cm");await click('[data-action="vs-tab"][data-value="checks"]',900);
+    await mode("cm");await frame("fr-facts","checks");
     const s=await page.evaluate(()=>VSModel.frameState(VS.state().data.vs,"fr-facts","ru"));
     ok(s.visual.status==="recheck"&&s.text.status==="approved","статусы после смены фона: "+s.visual.status+"/"+s.text.status);
     await shot("03-facts-oak-recheck");
@@ -157,13 +160,16 @@ async function approve(kind,comment=""){
   });
 
   await step("Поле 8% при правиле 10% → «Сдвиньте текст вправо на 24 px»",async()=>{
-    await mode("lab");await click('[data-action="vs-tab"][data-value="layers"]',900);
+    await mode("lab");await frame("fr-facts","layers");
     if(await page.locator('[data-action="vs-unlock"][data-value="fr-facts:ru"]').count())await click('[data-action="vs-unlock"][data-value="fr-facts:ru"]',800);
     await page.locator('[data-bind="vs.facts.x"]').fill("8");await page.locator('[data-bind="vs.facts.x"]').press("Tab");await wait(1200);
     await click('[data-action="vs-tab"][data-value="checks"]',1000);
     const text=await page.locator(".vs-checks").innerText();
     ok(/Сдвиньте текст вправо на 24 px/.test(text),"нет ошибки поля: "+text.slice(0,200));
     ok(await page.locator(".vs-fix").count()===1,"нет подсветки границы на холсте");
+    ok(/не хватает 2 п\.п\./.test(text),"нет разницы в процентных пунктах");
+    ok(await page.locator(".vs-gap").count()===1,"на холсте не показана недостающая полоса");
+    ok(/Профиль проверки/.test(text),"не показана версия профиля проверки");
     await shot("04-frame-margin-error");
     await click('[data-action="vs-tab"][data-value="layers"]',800);
     await page.locator('[data-bind="vs.facts.x"]').fill("10");await page.locator('[data-bind="vs.facts.x"]').press("Tab");await wait(1200);
@@ -174,8 +180,8 @@ async function approve(kind,comment=""){
   });
 
   await step("Изменение текста после согласования → повторная проверка",async()=>{
-    await mode("cm");await frame("fr-facts","checks");
-    await approve("visual","Дуб подходит");
+    await mode("lab");await frame("fr-facts","checks");await approve("visual","Дуб подходит");
+    await mode("cm");await role("marketer");await frame("fr-facts","checks");
     let s=await page.evaluate(()=>VSModel.frameState(VS.state().data.vs,"fr-facts","ru"));
     ok(s.text.status==="recheck"||s.text.status==="approved","неожиданный статус текста "+s.text.status);
     await approve("text","Поля исправлены");
@@ -202,10 +208,20 @@ async function approve(kind,comment=""){
     await click('[data-action="vs-scene-pick"]',1500);
     await shot("05-scene-picker");
     ok(await page.locator('[data-action="vs-use-scene"][data-value="fr-howto"]').count()===0,"кадр инструкции доступен для промобаннера");
-    await click('[data-action="vs-use-scene"][data-value="fr-facts"]',300);
+    await click('[data-action="vs-scene-try"][data-value="fr-facts"]',2500);
+    const dlg=await page.locator("#dialog").innerText();
+    ok(/Источник — Корал-Майн Сильвер · артикул 2200/.test(dlg.replace(/\s+/g," ")),"не назван товар-источник");
+    ok(/подтвердите совместное промо/.test(dlg),"нет предупреждения о несовпадении товара");
+    ok(await page.locator('[data-action="vs-use-scene"]').isDisabled(),"сцена применяется к чужому товару без подтверждения");
+    await shot("05-scene-tryon-mismatch");
+    await page.locator('[data-bind="vs.pickPresets"]').selectOption("recommended");await wait(1500);
+    await page.locator('[data-bind="vs.pickJoint"]').check();await wait(1500);
+    ok(!(await page.locator('[data-action="vs-use-scene"]').isDisabled()),"подтверждение совместного промо не разблокировало перенос");
+    await click('[data-action="vs-use-scene"]',300);
     await page.waitForFunction(()=>{const s=VS.state(),r=s.data.records.find(x=>x.id==="december-artichoke");return String(r.common.photo).startsWith("vs-scene-");},null,{timeout:20000});await wait(1500);
     const s=await state(),r=s.data.records.find(x=>x.id==="december-artichoke"),u=s.data.uploads[r.common.photo];
     ok(u&&u.vs&&u.vs.noText&&u.vs.frame==="fr-facts","нет связи с кадром галереи: "+r.common.photo+" · "+JSON.stringify(u&&u.vs));
+    ok(u.vs.sku==="2200"&&u.vs.joint&&u.vs.joint.slide===r.name,"не сохранены артикул источника и подтверждение совместного промо");
     ok(JSON.stringify(r.copy.ru)===JSON.stringify({...before,alt:r.copy.ru.alt}),"поля оффера изменились");
     ok(r.overrides.desktop.preset==="B"&&["A","C"].includes(r.overrides.mobile.preset),"не собраны B Desktop и A/C Mobile");
     await click('[data-action="device"][data-value="desktop"]',1800);await shot("06-banner-desktop-B");
@@ -282,7 +298,7 @@ async function approve(kind,comment=""){
     await object("catalog");await click('[data-action="vs-catview"][data-value="diff"]',1800);await shot("09-catalog-before-after");
     const dec=await page.evaluate(()=>VSModel.decisionState(VS.state().data.vs,"catalog:2200","visual",VSModel.catalogHash(VS.state().data.vs)).status);
     ok(dec==="recheck","карточка не отправлена на повторную проверку");
-    await approve("visual","Новая упаковка принята");
+    await mode("lab");await approve("visual","Новая упаковка принята");await mode("cm");
     await click('[data-action="vs-catview"][data-value="draft"]',600);
     return `зависимых использований: ${pending}; принятая v1 → v2 только после «Применить» и решения`;
   });
@@ -321,15 +337,15 @@ async function approve(kind,comment=""){
     ok(blocked>0,"экспорт не заблокирован");
     await shot("11-export-blocked");
     for(const id of ["fr-pack","fr-inside","fr-facts","fr-howto","fr-comp"]){
-      await frame(id,"checks");
+      await mode("lab");await frame(id,"checks");
       const errors=await page.locator(".vs-checks .lv-error").allInnerTexts();
       if(errors.some(t=>/Контраст/.test(t))){await click('[data-action="vs-tab"][data-value="layers"]',700);await page.locator('[data-bind="vs.facts.substrate"]').check();await wait(1000);await click('[data-action="vs-tab"][data-value="checks"]',800);}
-      await approve("visual","Готово к выпуску");
+      await approve("visual","Готово к выпуску");await mode("cm");await role("marketer");await frame(id,"checks");
       if(await page.locator('[data-action="vs-approve"][data-value*="|text|"]').count())await approve("text","Сверено");
-      if(await page.locator('[data-action="vs-approve"][data-value*="|data|"]').count()){await page.locator('[data-bind="vs.role"]').selectOption("owner");await wait(500);await approve("data","Данные подтверждены владельцем (демо)");await page.locator('[data-bind="vs.role"]').selectOption("art");await wait(500);}
+      if(await page.locator('[data-action="vs-approve"][data-value*="|data|"]').count())await approve("data","Данные подтверждены (демо)");
     }
     await click('[data-action="vs-screen"][data-value="series"]',1500);
-    await page.locator('[data-bind="vs.role"]').selectOption("cm");await wait(500);
+    await role("cm");
     await approve("set","Порядок и состав подтверждены");
     const left=await page.locator(".vs-reasons li").allInnerTexts();
     ok(left.length===0,"остались блокировки: "+left.join("; "));
@@ -381,12 +397,151 @@ async function approve(kind,comment=""){
     await click('[data-action="vs-mobile-go"][data-value="2"]',1200);await shot("12-mobile-series-facts");
     await click('[data-action="vs-view"][data-value="desktop"]',1500);await shot("12-pdp-desktop");
     await click('[data-action="vs-view"][data-value="frames"]',800);
-    await mode("lab");await frame("fr-facts","variants");await wait(1200);await shot("13-frame-editor-variants");
-    await click('[data-action="vs-compare"][data-value="side"]',1500);await shot("13-frame-side-by-side");
-    await click('[data-action="vs-compare"][data-value="frame"]',500);
-    await click('[data-action="vs-tab"][data-value="layers"]',900);await shot("13-frame-layers");
+    await mode("lab");await labStep("variants",2500);await shot("13-facts-variants-vs-reference");
+    await frame("fr-facts","layers");await shot("13-frame-layers");
     await mode("cm");
     return "скриншоты сохранены";
+  });
+
+
+  await step("Маршрут Design Lab: артикул 2200 → «Факты» → варианты фона → передача",async()=>{
+    await object("gallery");await mode("lab");await labStep("article",1200);
+    await page.locator('#vs-root input[data-bind="vs.q"]').fill("корал-майн");await wait(500);
+    const shown=await page.locator(".vs-prod:not([hidden])").evaluateAll(l=>l.map(x=>x.dataset.value||x.textContent.trim().slice(0,30)));
+    ok(shown.length>=1&&shown.length<await page.locator(".vs-prod").count(),"поиск по названию не отфильтровал товары: "+shown.length);
+    await page.locator('#vs-root input[data-bind="vs.q"]').fill("2200");await wait(500);
+    ok(await page.locator(".vs-prod:not([hidden])").count()===1,"поиск по артикулу 2200 не нашёл один товар");
+    await shot("20-route-article");
+    await click('.vs-controls [data-action="vs-step"][data-value="storyboard"]',1800);
+    let cap=await page.locator(".vs-caption").innerText();
+    ok(/Корал-Майн Сильвер/.test(cap),"подпись над холстом не называет товар: "+cap);
+    await shot("21-route-storyboard");
+    await click('[data-action="vs-select"][data-value="fr-facts"]',900);
+    await click('.vs-controls [data-action="vs-frame"]',2000);
+    cap=await page.locator(".vs-caption").innerText();
+    ok(/кадр 3 из 5/.test(cap)&&/Факты/.test(cap),"подпись не называет номер и кадр: "+cap);
+    await shot("22-route-editor");
+    const before=await page.evaluate(()=>VS.state().data.vs.frames["fr-facts"].variant);
+    const target=before==="var-marble"?"var-oak":"var-marble";
+    await click('.vs-controls [data-action="vs-step"][data-value="variants"]',2500);
+    ok(await page.locator(".vs-compare-pair img, .vs-compare-pair canvas").count()>=2,"эталон и вариант не стоят рядом");
+    await click(`[data-action="vs-pick"][data-value="${target}"]`,1800);
+    await shot("23-route-variants-compare");
+    await click('.vs-controls [data-action="vs-variant"]',1800);
+    const after=await page.locator(".vs-controls").innerText();
+    ok(/применён/.test(after)&&/Проверить серию/.test(after)&&/Следующий кадр/.test(after),"после применения нет следующего шага: "+after);
+    ok(await page.evaluate(t=>VS.state().data.vs.frames["fr-facts"].variant===t,target),"фон не применён");
+    await shot("24-route-applied");
+    /* Background stays after leaving and returning to the frame. */
+    await labStep("storyboard",1200);await labStep("editor",1500);
+    ok(await page.evaluate(t=>VS.state().data.vs.frames["fr-facts"].variant===t,target),"фон сбросился после возврата к кадру");
+    await labStep("review",2500);await acceptAll();
+    const reasons=await page.locator("#vs-inspector").innerText();
+    if(await page.locator('.vs-controls [data-action="vs-submit"]').isDisabled())throw new Error("передача заблокирована: "+reasons.slice(0,300));
+    await shot("25-route-review");
+    const hash=await page.evaluate(()=>VSModel.visualHash(VS.state().data.vs,"fr-facts"));
+    await click('.vs-controls [data-action="vs-submit"]',2500);
+    const s=await state();
+    ok(s.ui.mode==="cm"&&["marketer","cm"].includes(s.ui.vs.role),"проверка не открылась в нужной роли: "+s.ui.mode+"/"+s.ui.vs.role);
+    const sub=s.data.vs.submissions.at(-1);
+    ok(sub&&sub.snapshot.frames["fr-facts"].variant===target,"в переданной версии не тот фон");
+    const banner=await page.locator(".vs-received").innerText();
+    ok(new RegExp("Версия №"+sub.n).test(banner),"Content Manager не показывает номер версии: "+banner);
+    await shot("26-route-cm-received");
+    return `фон ${before} → ${target}; версия №${sub.n} (кадр «Факты» ${hash}) открыта в роли «${s.ui.vs.role}»`;
+  });
+
+  await step("Content Manager показывает переданную версию, а не новый черновик",async()=>{
+    const sub=(await state()).data.vs.submissions.at(-1),sent=sub.snapshot.frames["fr-facts"].variant;
+    const other=sent==="var-marble"?"var-oak":"var-marble";
+    await mode("lab");await applyVariant(other);
+    await mode("cm");await click('[data-action="vs-screen"][data-value="series"]',1800);
+    const banner=await page.locator(".vs-received").innerText();
+    ok(/После передачи дизайнер изменил/.test(banner)&&new RegExp("переданная версия №"+sub.n).test(banner),"нет предупреждения о расхождении: "+banner);
+    await shot("27-cm-drift");
+    /* The CM view renders the submitted snapshot; the draft holds the new background. */
+    const draft=await page.evaluate(()=>VS.state().data.vs.frames["fr-facts"].variant);
+    ok(draft===other,"черновик не изменился");
+    await mode("lab");await applyVariant(sent);
+    await mode("cm");
+    return `черновик ${other}, в CM — переданный ${sent} (версия №${sub.n})`;
+  });
+
+  await step("Замечание из CM возвращает к вариантам в Design Lab",async()=>{
+    await mode("cm");await role("marketer");await frame("fr-facts","checks");
+    if(await page.locator('[data-action="vs-changes"][data-value*="|text|"]').count()){
+      await page.locator("#vs-comment-text").fill("Сократите второй пункт");await click('[data-action="vs-changes"][data-value*="|text|"]',1200);
+    }
+    await mode("lab");await labStep("storyboard",1800);
+    const txt=await page.locator("#vs-inspector").innerText();
+    ok(/Сократите второй пункт/.test(txt),"замечание не видно в раскадровке");
+    ok(await page.locator('#vs-inspector [data-action="vs-step"][data-value="variants"]').count()>0,"нет возврата к вариантам из замечания");
+    await shot("28-lab-remark");
+    await click('#vs-inspector [data-action="vs-step"][data-value="variants"]',2000);
+    ok((await state()).ui.vs.step==="variants","замечание не открыло варианты");
+    await mode("cm");
+    return "замечание маркетолога видно дизайнеру, кнопка «Вернуться к вариантам» работает";
+  });
+
+  await step("Состав: тестовый импорт показывает расхождения, пустых значений нет",async()=>{
+    await mode("lab");await frame("fr-comp","layers");
+    if(!(await page.locator('[data-bind="vs.composition"]').isChecked())){await page.locator('[data-bind="vs.composition"]').check();await wait(1200);}
+    await page.locator('[data-bind="vs.imp.enabled"]').check();await wait(1200);
+    ok(await page.locator(".vs-diffs li").count()===0,"расхождения без изменений: "+await page.locator(".vs-diffs").innerText().catch(()=>""));
+    await page.locator('[data-bind="vs.imp.value.0"]').fill("999");await wait(1200);
+    ok(await page.locator(".vs-comp tr.bad").count()===1,"строка с расхождением не выделена");
+    const diff=await page.locator(".vs-diffs").innerText();
+    ok(/импорт 999/.test(diff),"расхождение не показано: "+diff);
+    await shot("29-composition-diff");
+    await mode("cm");await role("marketer");await frame("fr-comp","checks");
+    const box=await page.locator(".vs-checks").innerText();
+    ok(/Расхождение с данными артикула/.test(box),"проверка не сообщает о расхождении");
+    ok(await page.locator('[data-action="vs-approve"][data-value*="|data|"]').count()===0||await page.locator('[data-action="vs-approve"][data-value*="|data|"]').isDisabled(),"данные можно утвердить при расхождении");
+    await mode("lab");await frame("fr-comp","layers");
+    await page.locator('[data-bind="vs.imp.enabled"]').uncheck();await wait(1000);
+    const empties=await page.evaluate(()=>VSModel.compRows(VS.state().data.vs).filter(r=>!String(r.value||"").trim()).length);
+    ok(empties===0,"в таблице пустые значения: "+empties);
+    await mode("cm");
+    return "строка с изменённым значением показана, утверждение данных заблокировано; после выключения импорта расхождений нет";
+  });
+
+  await step("«Без окружения» показывает продукт, мобильная серия листается клавишами",async()=>{
+    await mode("lab");await frame("fr-facts");
+    const btnOff=page.locator('[data-action="vs-bg-off"]');
+    if(!(await btnOff.isDisabled())){await click('[data-action="vs-bg-off"]',1800);ok(/Окружение скрыто/.test(await page.locator(".vs-frame-view figcaption").innerText()),"фон не скрыт");await shot("30-facts-background-off");await click('[data-action="vs-bg-off"]',1200);}
+    await mode("cm");await object("gallery");await click('[data-action="vs-screen"][data-value="series"]',1000);
+    await click('[data-action="vs-view"][data-value="mobile"]',2000);
+    const strip=page.locator(".vs-phone-strip");await strip.focus();
+    await page.keyboard.press("Home");await wait(900);
+    await page.keyboard.press("ArrowRight");await wait(900);await page.keyboard.press("ArrowRight");await wait(900);
+    const idx=await page.evaluate(()=>VS.state().ui.vs.mobileIndex);
+    ok(idx===2,"стрелки не листают серию: "+idx);
+    await page.keyboard.press("End");await wait(900);
+    ok(await page.evaluate(()=>VS.state().ui.vs.mobileIndex)===4,"End не ведёт к последнему кадру");
+    await page.keyboard.press("Home");await wait(900);
+    await click('[data-action="vs-view"][data-value="frames"]',800);
+    return `${await btnOff.count()?"фон выключается":"—"}; стрелки → кадр ${idx+1}, End → 5`;
+  });
+
+  await step("Сцена на новый слайд 2200: визуал меняется, композиции остаются",async()=>{
+    await object("banners");await click('[data-action="slide"][data-value="december-artichoke"]');
+    await click('[data-action="vs-scene-pick"]',1500);await click('[data-action="vs-scene-try"][data-value="fr-inside"]',2500);
+    const n0=(await state()).data.records.length;
+    await click('[data-action="vs-scene-newslide"]',2500);
+    let s=await state();const rec=s.data.records.find(r=>r.id===s.ui.id);
+    ok(s.data.records.length===n0+1&&rec.sku==="2200","новый слайд 2200 не создан");
+    ok(!/подтвердите совместное промо/.test(await page.locator("#dialog").innerText()),"для слайда 2200 осталось предупреждение");
+    const presets=JSON.stringify(["desktop","tablet","mobile"].map(d=>rec.overrides[d]?.preset));
+    const copy=JSON.stringify(rec.copy.ru);
+    await click('[data-action="vs-use-scene"]',300);
+    await page.waitForFunction(id=>String(VS.state().data.records.find(x=>x.id===id).common.photo).startsWith("vs-scene-fr-inside"),rec.id,{timeout:20000});await wait(1200);
+    s=await state();const r2=s.data.records.find(r=>r.id===rec.id);
+    ok(JSON.stringify(["desktop","tablet","mobile"].map(d=>r2.overrides[d]?.preset))===presets,"композиции изменились при «Оставить текущие»");
+    ok(JSON.stringify({...JSON.parse(copy),alt:r2.copy.ru.alt})===JSON.stringify(r2.copy.ru),"оффер или CTA изменились");
+    await shot("31-banner-new-slide-2200");
+    await page.evaluate(id=>{const s=VS.state();s.data.records=s.data.records.filter(r=>r.id!==id);s.ui.id="december-artichoke";},rec.id);
+    await click('[data-action="slide"][data-value="december-artichoke"]',800);
+    return "слайд «Корал-Майн Сильвер · 2200» создан, сцена применена без смены композиций и текста";
   });
 
   await step("Конфликт двух вкладок",async()=>{
