@@ -96,13 +96,15 @@
   function drawText(ctx,lines){ctx.fillStyle=TEXT;ctx.textBaseline="alphabetic";for(const l of lines){ctx.font=l.font;ctx.fillText(l.text,l.x,l.y);}}
 
   /* ---------- frame 3 «Факты»: layers ---------- */
-  async function facts(vs,size,locale,{text=true,substrate=true}={}){
+  async function facts(vs,size,locale,{text=true,substrate=true,background=true}={}){
     const f=vs.frames["fr-facts"],variant=D.factVariants.find(v=>v.id===f.variant)||D.factVariants[1];
     const c=canvas(size),ctx=c.getContext("2d",{willReadFrequently:true});
     const bg=V.versions(vs,variant.asset)[0];
     const bgImg=await load(bg.src);
     const fit=cover(ctx,bgImg,0,0,size,size,f.bgShift,.5);
     const metrics={variant:variant.id,sourcePx:Math.round(Math.min(fit.cw,fit.ch)),upscale:fit.scale};
+    // «Without surroundings»: only the product layer from the source photo on a neutral ground.
+    if(!background&&variant.kind==="layers"){ctx.fillStyle="#EFEFEF";ctx.fillRect(0,0,size,size);metrics.backgroundOff=true;}
     if(variant.kind==="whole"){
       const pb=bg.productBox;
       metrics.product=pb?{x:(pb.x*bgImg.naturalWidth-fit.sx)*fit.scale/size,y:(pb.y*bgImg.naturalHeight-fit.sy)*fit.scale/size,width:pb.width*bgImg.naturalWidth*fit.scale/size,height:pb.height*bgImg.naturalHeight*fit.scale/size}:null;
@@ -150,7 +152,7 @@
     ctx.fillStyle="#F8EFE6";ctx.fillRect(0,0,size,size);
     if(vs.productState.composition!=="connected"){
       ctx.strokeStyle="#d9b9a0";ctx.lineWidth=2*k;ctx.setLineDash([14*k,10*k]);ctx.strokeRect(90*k,90*k,size-180*k,size-180*k);ctx.setLineDash([]);
-      ctx.fillStyle="#8a4b2b";ctx.textAlign="center";ctx.font=`600 ${54*k}px ${SANS}`;ctx.fillText("Нужны данные",size/2,size/2-10*k);
+      ctx.fillStyle="#8a4b2b";ctx.textAlign="center";ctx.font=`600 ${54*k}px ${SANS}`;ctx.fillText("Нужен источник",size/2,size/2-10*k);
       ctx.font=`400 ${30*k}px ${SANS}`;ctx.fillText("Источник состава не подключён",size/2,size/2+46*k);ctx.textAlign="left";
       return {canvas:c,metrics:{missing:true}};
     }
@@ -205,8 +207,13 @@
       add("manual",id==="fr-inside"?"Комплектация 3 × 10 саше и пропорции по референсу — ручная проверка":"Саше остаётся целым, действие соответствует инструкции — ручная проверка");
     }
     if(def.method==="table"){
-      if(metrics.missing)add("error","Нужны данные: источник состава не подключён",{id:"data"});
-      else add("ok",`Строки, единицы и значения из ${D.product.dataVersion}: ${metrics.rows} из ${D.product.composition.rows.length}`);
+      if(metrics.missing)add("error","Нужен источник: данные состава артикула не подключены",{id:"data"});
+      else{
+        add("ok",`Строки, единицы и значения из ${D.product.dataVersion}: ${metrics.rows} из ${D.product.composition.rows.length}`);
+        if(vs.compImport?.enabled){const diff=V.compDiff(vs);
+          if(diff.length)for(const d of diff)add("error",`Расхождение с данными артикула. ${d.text}`,{id:"import-diff"});
+          else add("ok",`Тестовый импорт совпадает с данными артикула: ${vs.compImport.rows.length} строк`);}
+      }
     }
     if(def.method==="layers"){
       const t=metrics.text,f=vs.frames[id];
@@ -214,7 +221,8 @@
       if(t){
         const r=rules.text,margin=r.margin*BASE;
         if(vs.rules.pdpTest){
-          if(t.left<margin-.5)add("error",`Левое поле ${fmt(t.left)} px вместо ${fmt(margin)} px. Сдвиньте текст вправо на ${fmt(margin-t.left)} px`,{id:"margin-left",fix:margin-t.left});
+          const pp=v=>(Math.round(v/BASE*1000)/10).toLocaleString("ru");
+          if(t.left<margin-.5)add("error",`Левое поле ${pp(t.left)}% (${fmt(t.left)} px) при правиле ${pp(margin)}%: не хватает ${pp(margin-t.left)} п.п. Сдвиньте текст вправо на ${fmt(margin-t.left)} px`,{id:"margin-left",fix:margin-t.left,gap:(margin-t.left)/BASE,element:"текст"});
           else add("ok",`Левое поле ${fmt(t.left)} px (правило ${fmt(margin)} px)`);
           if(t.top<margin-.5)add("error",`Верхнее поле ${fmt(t.top)} px. Сдвиньте текст вниз на ${fmt(margin-t.top)} px`,{id:"margin-top"});
           if(t.right>BASE-margin+.5)add("error",`Текст заходит в правое поле на ${fmt(t.right-(BASE-margin))} px. Уменьшите ширину блока`,{id:"margin-right"});
@@ -223,6 +231,7 @@
           add(t.words<=r.words?"ok":"error",`Слов ${t.words} из ${r.words} допустимых`);
           add(t.titleSize>=r.title[0]&&t.titleSize<=r.title[1]?"ok":"error",`Заголовок ${t.titleSize} px (норма ${r.title[0]}–${r.title[1]})`);
           add(t.bodySize>=r.body[0]&&t.bodySize<=r.body[1]?"ok":"error",`Текст ${t.bodySize} px (норма ${r.body[0]}–${r.body[1]})`);
+          add("info",`Профиль проверки: ${D.guides.find(g=>g.id==="pdp-profile").title} · ${rules.version}. Версия сохраняется с решением`,{id:"profile"});
         }else add("info","Тестовое правило PDP выключено. Поля и кегли не проверяются");
         if(metrics.contrast){const w=metrics.contrast.worst;add(w>=4.5?"ok":w>=3?"warn":"error",`Контраст на итоговом фоне ${w.toFixed(1)}:1${w<4.5?" · включите подложку или смените фон":""}`,{id:"contrast"});}
         const p=metrics.product;
