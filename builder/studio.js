@@ -1,7 +1,7 @@
 (function(){
   "use strict";
   const M=window.PromoModel,{creative,escape:h}=window.PromoView;
-  const {icon,btn,select,field,layoutPanel,copyPanel,showPanel,labPanel,countries,audiences}=window.StudioControls;
+  const {icon,btn,select,field,block,layoutPanel,copyPanel,showPanel,labPanel,countries,audiences}=window.StudioControls;
   const $=s=>document.querySelector(s), put=(sel,html)=>{$(sel).innerHTML=html;};
   let data=M.initialData(),ui=M.initialUI(),revision=0,dirty=false,saving=false,changed=0,storageError="";
   let metrics=null,frame=0,toastTimer,modalState=null,returnFocus=null;
@@ -43,7 +43,7 @@
     put("#stage-tools",`<div class="stage-tools"><div class="devices" aria-label="Адаптив">${Object.entries(M.DEVICES).map(([k,d])=>btn("device",`<span>${d.name}</span>`,{symbol:k,value:k,pressed:ui.device===k,title:d.name})).join("")}</div>
       <label class="width-input">${icon("ruler",15)}<input aria-label="Ширина макета" data-bind="ui.width" type="number" min="320" max="1920" step="1" value="${ui.width}"><span>px</span></label>
       ${ui.expanded?btn("zoom",ui.actualSize?"Вписать":"1:1",{cls:"outline zoom-btn"}):""}</div>`+
-      (crop?cropBar():"")+(lab()?`<div class="comparison segment">${Object.entries(comparisons()).map(([k,l])=>btn("compare",l,{value:k,pressed:k===ui.compare})).join("")}${btn("safe","Safe zones",{pressed:!!ui.safe})}</div>`:""));
+      (crop?cropBar():"")+(lab()?`<div class="comparison segment">${Object.entries(comparisons()).map(([k,l])=>btn("compare",l,{value:k,pressed:k===ui.compare})).join("")}${btn("safe","Safe zones",{pressed:!!ui.safe})}</div>`:frameStrip()));
   }
   function navigateControls(shown,r){
     const index=shown.findIndex(item=>item.id===r.id);
@@ -65,7 +65,7 @@
     const tabs={layout:"Макет",copy:"Контент",show:"Показ"};
     const header=`<div class="panel-head inspector-head"><div class="head-label">${icon(lab()?"lab":"tune",19)}<h2>${lab()?"Design Lab":"Параметры слайда"}</h2></div><span class="index-tag">${number(id+1)}</span></div>`;
     if(!r){put("#inspector",header+`<p class="empty-note">Добавьте слайд, чтобы открыть параметры.</p>`);return;}
-    const content=lab()?labPanel(data,r,ui):ui.tab==="layout"?layoutPanel(data,r,ui):ui.tab==="copy"?copyPanel(r,ui):showPanel(r,ui);
+    const content=lab()?frameLabBlock(r)+labPanel(data,r,ui):ui.tab==="layout"?layoutPanel(data,r,ui):ui.tab==="copy"?copyPanel(r,ui):showPanel(r,ui);
     put("#inspector",header+(lab()?"":`<div class="inspector-tabs" role="group" aria-label="Раздел настроек">${Object.entries(tabs).map(([k,v])=>btn("tab",v,{value:k,pressed:k===ui.tab})).join("")}</div>`)+
       `<div class="inspector-body">${content}</div>`+(!lab()&&ui.tab==="show"?`<div class="remove-row">${btn("remove","Удалить слайд",{symbol:"trash",cls:"danger-link"})}</div>`:""));
   }
@@ -124,8 +124,8 @@
   }
   function visibleCreative(r,active,view){
     const options=lab()&&active?{preset:ui.labPreset,format:"dynamic",draft:view!=="ref",reference:view==="ref",effect:variation(view)}:{};
-    if(crop&&active&&view==="cm")options.crop=crop;
-    return creative(data,r,ui,options);
+    if(crop&&active&&view===editView())options.crop=crop;
+    return creative(data,active?viewRecord(r,view):r,ui,options);
   }
   function fitCreative(article,record,view){
     if(view==="ref")return;
@@ -166,7 +166,8 @@
       put("#stage",`<div class="empty-preview">${icon("view",32)}<h3>${shown.length?"Слайд вне выборки":"Нет слайдов для показа"}</h3><p>${h(detail||"Выберите другой набор слайдов.")}</p>${shown.length?btn("slide","К первому доступному",{value:shown[0].id,cls:"outline"}):btn(r?"filter":"add",r?"Условия просмотра":"Добавить слайд",{cls:"outline"})}</div>`);
       put("#stage-meta",`<span class="micro">Доступно слайдов: ${shown.length}</span>`);put("#measure","");renderHeights();return;
     }
-    const views=lab()?({both:["ref","draft"],positions:["top","bottom"],hierarchy:["title","benefit"]}[ui.compare]||[ui.compare]):["cm"];
+    const pending=lab()?null:pendingFrame(r.id);
+    const views=lab()?({both:["ref","draft"],positions:["top","bottom"],hierarchy:["title","benefit"]}[ui.compare]||[ui.compare]):pending?({both:["cm","sent"],sent:["sent"],cm:["cm"]}[ui.frameView]||["cm","sent"]):["cm"];
     const gap=shown.length<2||shown.every(c=>c.sample.startsWith("pure"))?0:8;
     const pageHeight=shown.length>1?44:0;
     const measure=$("#measure");measure.style.width=ui.width+"px";
@@ -175,13 +176,14 @@
     for(const view of views){
       const rows=data.strategy==="max"?shown:[r];
       measure.innerHTML=rows.map(item=>visibleCreative(item,item.id===r.id,view)).join("");
-      Array.from(measure.children).forEach((article,i)=>fitCreative(article,rows[i],view));
+      Array.from(measure.children).forEach((article,i)=>fitCreative(article,rows[i].id===r.id?viewRecord(r,view):rows[i],view));
       const heights=Array.from(measure.children,n=>Math.ceil(n.offsetHeight));
       const natural=heights[rows.indexOf(r)];
       const target=data.strategy==="fixed"?data.fixed[ui.device]:data.strategy==="max"?Math.max(...heights):natural;
       const info={natural,target,space:target-natural,next:target+gap+pageHeight};
       if(view!=="ref"||!metrics)metrics=info;
-      const label=lab()?`<div class="view-caption"><i class="${view}"></i>${({draft:"Лабораторный черновик",ref:ui.device==="tablet"?"Базовая гипотеза Tablet":"Эталон E5",top:"Верхний блюр",bottom:"Нижний блюр",title:"Сначала заголовок",benefit:"Сначала скидка"})[view]} <span>${h(ui.labPreset)} · ${M.VERSION}</span></div>`:"";
+      const label=lab()?`<div class="view-caption"><i class="${view}"></i>${({draft:frameDraft(r.id)?"Черновик кадра":"Лабораторный черновик",ref:ui.device==="tablet"?"Базовая гипотеза Tablet":"Эталон E5",top:"Верхний блюр",bottom:"Нижний блюр",title:"Сначала заголовок",benefit:"Сначала скидка"})[view]} <span>${h(ui.labPreset)} · ${M.VERSION}</span></div>`
+        :pending?`<div class="view-caption"><i class="${view==="sent"?"draft":"ref"}"></i>${view==="sent"?`Вариант №${pending.n} из Design Lab`:"Сейчас на слайде"} <span>${h(M.DEVICES[ui.device].name)} · ${h(frameLabel(frameOf(viewRecord(r,view),ui.device)))}</span></div>`:"";
       const marker=ui.subset==="pure"?`<div class="next-block">Следующий блок страницы <span>y ${info.next}</span></div>`:"";
       const boxHeight=info.next+(marker?42:0);
       const body=visibleCreative(r,true,view);
@@ -195,8 +197,8 @@
       const factor=ui.expanded&&ui.actualSize?1:Math.min(1,wrapper.clientWidth/ui.width);
       firstScale=factor;
       scale.style.transform=`scale(${factor})`;paper.style.width=ui.width*factor+"px";paper.style.height=Number(scale.dataset.height)*factor+"px";
-      const article=scale.querySelector(".banner"),view=scale.dataset.view,preset=lab()?ui.labPreset:M.layout(r,ui.device).preset;
-      fitCreative(article,r,view);
+      const article=scale.querySelector(".banner"),view=scale.dataset.view,preset=lab()?ui.labPreset:M.layout(r,ui.device).preset,vr=viewRecord(r,view);
+      fitCreative(article,vr,view);
       const effect={...M.effectFor(data,r,ui.device,preset,lab()&&view!=="ref"),...variation(view)};
       const report=document.createElement("div");report.className="review-metrics";wrapper.after(report);
       const inspect=()=>{
@@ -207,14 +209,14 @@
         const notes=PromoReview.diagnose(article,{effect,record:r,ui,safe:lab()&&ui.safe,lab:lab(),reference:view==="ref",framing:asset?.framing,viewportHeight:scale.querySelector(".slide-space").offsetHeight});
         const displayed=article.getBoundingClientRect();
         notes.unshift(`CSS ${article.offsetWidth} × ${article.offsetHeight} px · на экране ${Math.round(displayed.width)} × ${Math.round(displayed.height)} px · ${+(factor*100).toFixed(1)}%`);
-        const manual=cropState(r,ui.device);
-        if(view==="cm"&&manual.active)notes.push(`Ручной кадр · ${manual.own?"свой для "+M.DEVICES[ui.device].name:"общий"} · X ${Math.round(manual.crop.x*100)}% · Y ${Math.round(manual.crop.y*100)}% · ×${manual.crop.zoom.toFixed(2)}`);
+        const manual=cropState(vr,ui.device);
+        if(["cm","sent","draft"].includes(view)&&manual.active)notes.push(`Ручной кадр · ${manual.own?"свой для "+M.DEVICES[ui.device].name:"общий"} · X ${Math.round(manual.crop.x*100)}% · Y ${Math.round(manual.crop.y*100)}% · ×${manual.crop.zoom.toFixed(2)}`);
         if(VS&&(view==="cm"||view==="draft"))notes.push(...VS.bannerNotes(article,r,ui));
         report.replaceChildren(...notes.map(s=>{const p=document.createElement("p");p.textContent=s;return p;}));
       };
       inspect();
       const img=article.querySelector(".creative-img");if(img&&!img.complete)img.addEventListener("load",inspect,{once:true});
-      if(crop&&view==="cm")wireCrop(article,factor);
+      if(crop&&view===editView())wireCrop(article,factor);
       const zone=scale.querySelector(".mobile .guard.blur,.mobile .guard.gradient");
       if(zone){
         const bounds=zone.getBoundingClientRect(),offer=scale.querySelector(".offer").getBoundingClientRect();
@@ -297,12 +299,12 @@
       input.setCustomValidity(invalid?"Укажите путь от / или веб-адрес http(s).":"");
     }
   }
-  async function persist(){
+  async function persist(note=""){
     if(saving)return;
     const invalid=data.records.find(r=>Object.values(r.copy).some(t=>t.url&&!M.validTarget(t.url))||(r.from&&r.to&&r.to<r.from));
     if(invalid){ui.id=invalid.id;ui.mode="cm";ui.tab=invalid.from&&invalid.to&&invalid.to<invalid.from?"show":"copy";if(ui.tab==="copy")ui.locale=Object.keys(invalid.copy).find(k=>invalid.copy[k].url&&!M.validTarget(invalid.copy[k].url));render();checkTargetUI();toast(validateRecord(invalid));return;}
     const sequence=changed;saving=true;renderHeader();
-    try{revision=await M.save(structuredClone(data),{...ui},revision);if(sequence===changed)dirty=false;toast("Кампания и лабораторные черновики сохранены в этом браузере.");}
+    try{revision=await M.save(structuredClone(data),{...ui},revision);if(sequence===changed)dirty=false;toast(note||"Кампания и лабораторные черновики сохранены в этом браузере.");}
     catch(error){toast(error.message||"Не удалось сохранить локальный черновик.");}
     finally{saving=false;renderHeader();}
   }
@@ -427,12 +429,111 @@
     return {active,crop:c,own:Object.hasOwn(record.overrides[device],"crop"),stale:!!c&&c.src!==l.photo};
   }
   function cropSource(key){return data.uploads[key]?.vs?.hash||(data.uploads[key]?"upload":"library");}
+  /* The crop editor lives in Design Lab: the draft view shows the package, the offer and the CTA together. */
   function cropBar(){
-    const d=M.DEVICES[ui.device].name,r=selected(),own=Object.hasOwn(r.overrides[ui.device],"crop");
-    return `<div class="crop-bar" role="group" aria-label="Кадрирование"><b>${icon("expand",15)} Кадрирование · ${d}</b>
+    const d=M.DEVICES[ui.device].name,others=Object.entries(M.DEVICES).filter(([k])=>k!==ui.device).map(([,v])=>v.name).join(" и ");
+    const own=Object.hasOwn(viewRecord(selected(),"draft").overrides[ui.device],"crop");
+    return `<div class="crop-bar" role="group" aria-label="Кадрирование"><b>${icon("expand",15)} Кадр · ${d}</b>
       <label class="crop-zoom">Масштаб <input type="range" min="100" max="300" step="5" value="${Math.round(crop.zoom*100)}" data-crop-zoom aria-label="Масштаб фото"><output>${Math.round(crop.zoom*100)}%</output></label>
-      ${btn("crop-apply","Применить для "+d,{cls:"primary"})}${btn("crop-common","Обновить общий кадр",{cls:"outline"})}${btn("crop-revert","Вернуть общий кадр",{cls:"outline",disabled:!own})}${btn("crop-cancel","Отмена · Esc",{cls:"plain"})}
+      ${btn("crop-save-device","Сохранить черновик · только "+d,{cls:"primary",symbol:"save"})}${btn("crop-save-common","Сохранить черновик · общий кадр",{cls:"outline"})}${btn("crop-cancel","Отмена · Esc",{cls:"plain"})}
+      <span class="crop-scope">${icon("info",14)} «Только ${d}» — ${h(others)} не меняются. «Общий кадр» — для всех адаптивов без своего кадра${own?`; у ${d} свой кадр, он останется`:""}. Слайд в Content Manager изменится только после «Применить к слайду».</span>
       <span class="crop-hint" id="crop-hint" role="status">${h(cropHint||"Перетащите фото мышью или пальцем. Стрелки — точный сдвиг, Shift — крупный.")}</span></div>`;
+  }
+  /* ---------- frame drafts: Design Lab saves and hands over a version, Content Manager applies it to the slide ---------- */
+  const FRAME_KEYS=["crop","focus"];
+  const FOCUS_LABEL={source:"кадр из источника",start:"фокус к началу кадра",center:"фокус по центру",end:"фокус к концу кадра",left:"фокус слева",right:"фокус справа"};
+  const fl=()=>data.frameLab??={drafts:{},sent:[]};
+  const frameDraft=(id=ui.id)=>data.frameLab?.drafts[id];
+  const pendingFrame=(id=ui.id)=>data.frameLab?.sent.filter(s=>s.record===id&&s.status==="sent").at(-1);
+  const editView=()=>lab()?"draft":"cm";
+  const stamp=iso=>iso?new Date(iso).toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"";
+  function patchFrame(record,targets){
+    for(const [target,patch] of Object.entries(targets||{})){
+      const dst=target==="common"?record.common:record.overrides[target];if(!dst)continue;
+      for(const k of FRAME_KEYS)if(Object.hasOwn(patch,k)){if(patch[k]===null)delete dst[k];else dst[k]=structuredClone(patch[k]);}
+    }
+  }
+  function framed(record,targets){
+    if(!record||!targets)return record;
+    const copy={...record,common:{...record.common},overrides:Object.fromEntries(Object.entries(record.overrides).map(([k,v])=>[k,{...v}]))};
+    patchFrame(copy,targets);return copy;
+  }
+  function viewRecord(record,view){
+    if(view==="sent")return framed(record,pendingFrame(record.id)?.targets);
+    if(lab()&&view!=="ref")return framed(record,frameDraft(record.id)?.targets);
+    return record;
+  }
+  /* A manual crop overrides the focus, so the focus only counts where no crop applies. */
+  function frameOf(record,device){const l=M.layout(record,device),crop=l.crop?.src===l.photo?l.crop:null;return {crop,focus:crop?null:l.focus};}
+  function frameLabel(f){return f.crop?`ручной кадр ×${f.crop.zoom.toFixed(2)} · X ${Math.round(f.crop.x*100)}% · Y ${Math.round(f.crop.y*100)}%`:FOCUS_LABEL[f.focus]||"по фокусу";}
+  function frameChanges(record,targets){
+    const next=framed(record,targets);
+    return Object.entries(M.DEVICES).map(([d,def])=>{const a=frameOf(record,d),b=frameOf(next,d);return {device:d,name:def.name,same:JSON.stringify(a)===JSON.stringify(b),before:a,after:b};});
+  }
+  function changesHTML(list){
+    return `<ul class="frame-changes">${list.map(c=>`<li class="${c.same?"":"changed"}">${icon(c.device,14)}<b>${h(c.name)}</b><span>${c.same?"без изменений":`${h(frameLabel(c.before))} → <strong>${h(frameLabel(c.after))}</strong>`}</span></li>`).join("")}</ul>`;
+  }
+  function frameLabBlock(r){
+    if(!r||M.layout(r,ui.device).format==="ready")return "";
+    const draft=frameDraft(r.id),view=framed(r,draft?.targets),d=ui.device,name=M.DEVICES[d].name;
+    const scope=ui.frameScope==="common"?"common":"device",lv=scope==="common"?view.common:M.layout(view,d);
+    const sent=draft?.sent?fl().sent.find(s=>s.id===draft.sent):null;
+    const changes=draft?frameChanges(r,draft.targets):[],any=changes.some(c=>!c.same),handed=sent&&!draft.edited;
+    const status=!draft||!any?`<p class="micro">Черновика нет: Content Manager показывает текущий кадр слайда.</p>`
+      :handed?`<p class="frame-status sent">${icon("check",15)} Вариант №${sent.n} передан в Content Manager ${stamp(sent.date)} · ${sent.status==="applied"?"применён к слайду":"ждёт «Применить к слайду»"}</p>`
+      :`<p class="frame-status draft">${icon("save",15)} Черновик сохранён ${stamp(draft.saved)}${sent?` · изменён после передачи №${sent.n}`:""}. Слайд в Content Manager пока не изменился.</p>`;
+    return block("Кадр · черновик",
+      `<div class="segment fill" role="group" aria-label="Что меняет черновик">${btn("frame-scope","Только "+name,{value:"device",pressed:scope==="device"})}${btn("frame-scope","Общий кадр",{value:"common",pressed:scope==="common"})}</div>
+      <p class="micro">${scope==="device"?`Правка касается только ${name}. Остальные адаптивы не меняются.`:"Общий кадр видят все адаптивы, у которых нет своего кадра."}</p>`
+      +`<label class="field"><span>Фокус</span>${select("frame.focus",{source:"Кадр из источника",start:"К началу кадра · слева или сверху",center:"По центру",end:"К концу кадра · справа или снизу"},lv.focus,"Фокус кадра")}</label>`
+      +`<div class="crop-controls">${btn("crop-start","Кадрировать · "+name,{cls:"outline",symbol:"expand",title:"Масштаб, перетаскивание мышью и стрелки · также двойной клик по фото"})}${Object.hasOwn(view.overrides[d],"crop")?btn("frame-revert","Вернуть общий кадр для "+name,{cls:"small-link",symbol:"reset"}):""}</div>`
+      +(any?changesHTML(changes):"")+status
+      +`<div class="frame-actions">${btn("frame-send",handed?"Передано в Content Manager":"Передать в Content Manager",{cls:"primary",symbol:"arrow",disabled:!any||handed})}${draft?btn("frame-discard","Сбросить черновик",{cls:"small-link",symbol:"reset"}):""}</div>`,
+      `<span class="mono micro">${h(name)}</span>`);
+  }
+  /* Content Manager: the handed-over version is shown next to the current slide until it is applied. */
+  function frameStrip(){
+    const r=selected(),s=r&&pendingFrame(r.id);if(!s)return "";
+    const changes=frameChanges(r,s.targets),changed=changes.filter(c=>!c.same),here=changed.some(c=>c.device===ui.device);
+    const views={both:"Рядом",sent:"Вариант",cm:"Сейчас"},current=views[ui.frameView]?ui.frameView:"both";
+    return `<div class="frame-strip" role="region" aria-label="Кадр из Design Lab"><div class="frame-strip-head"><b>${icon("lab",16)} Кадр из Design Lab · вариант №${s.n}</b><small>${h(s.author)} · ${stamp(s.date)} · меняет: ${h(changed.map(c=>c.name).join(", ")||"ничего")}</small></div>
+      ${changesHTML(changes)}
+      <div class="frame-strip-actions"><div class="segment">${Object.entries(views).map(([k,l])=>btn("frame-view",l,{value:k,pressed:k===current})).join("")}</div>
+      ${here?"":btn("device",`Показать на ${h(changed[0]?.name||"")}`,{value:changed[0]?.device,cls:"outline"})}
+      ${btn("frame-return","Открыть в Design Lab",{cls:"outline",symbol:"lab"})}${btn("frame-apply","Применить к слайду",{cls:"primary",symbol:"check"})}</div></div>`;
+  }
+  function saveFrameDraft(target,patch,note){
+    const r=selected(),draft=fl().drafts[r.id]??={targets:{},saved:null,sent:null,edited:false};
+    draft.targets[target]={...draft.targets[target],...patch};
+    draft.saved=new Date().toISOString();draft.edited=true;
+    mark();render();void persist(note);
+  }
+  function frameAction(action,value){
+    const r=selected();if(!r)return;
+    const d=ui.device,name=M.DEVICES[d].name;
+    if(action==="frame-scope"){ui.frameScope=value;renderInspector();return;}
+    if(action==="frame-view"){ui.frameView=value;render();return;}
+    if(action==="frame-revert"){saveFrameDraft(d,{crop:null},`Черновик: ${name} вернётся к общему кадру. Сохранено в этом браузере.`);return;}
+    if(action==="frame-discard"){delete fl().drafts[r.id];crop=null;mark();render();void persist("Черновик кадра сброшен. Слайд не изменился.");return;}
+    if(action==="frame-send"){
+      const draft=frameDraft(r.id);if(!draft)return;
+      const changed=frameChanges(r,draft.targets).filter(c=>!c.same);if(!changed.length){toast("В черновике нет отличий от слайда.");return;}
+      for(const s of fl().sent)if(s.record===r.id&&s.status==="sent")s.status="replaced";
+      const sub={id:"frame-"+Date.now(),n:fl().sent.filter(s=>s.record===r.id).length+1,record:r.id,targets:structuredClone(draft.targets),changed:changed.map(c=>c.device),date:new Date().toISOString(),author:"Дизайнер (демо)",status:"sent"};
+      fl().sent.push(sub);draft.sent=sub.id;draft.edited=false;crop=null;
+      ui.mode="cm";ui.tab="layout";ui.frameView="both";
+      if(!sub.changed.includes(d)){ui.device=sub.changed[0];ui.width=M.DEVICES[ui.device].width;}
+      mark();render();void persist(`Вариант кадра №${sub.n} передан в Content Manager. Слайд изменится после «Применить к слайду».`);return;
+    }
+    if(action==="frame-return"){ui.mode="lab";ui.labPreset=M.layout(r,d).preset;render();return;}
+    if(action==="frame-apply"){
+      const s=pendingFrame(r.id);if(!s)return;
+      const changes=frameChanges(r,s.targets);
+      patchFrame(r,s.targets);s.status="applied";s.applied=new Date().toISOString();s.appliedBy="Контент-менеджер (демо)";
+      const draft=frameDraft(r.id);if(draft?.sent===s.id&&!draft.edited)delete fl().drafts[r.id];
+      const changed=changes.filter(c=>!c.same).map(c=>c.name),kept=changes.filter(c=>c.same).map(c=>c.name);
+      mark();render();void persist(`Вариант №${s.n} применён к слайду «${r.name}»: ${changed.join(", ")}.${kept.length?" Без изменений: "+kept.join(", ")+".":""} Сохранено в этом браузере.`);
+    }
   }
   function cropRange(img){
     const W=img.naturalWidth,H=img.naturalHeight,ew=img.offsetWidth,eh=img.offsetHeight;
@@ -445,11 +546,13 @@
     const pos=`${(crop.x*100).toFixed(2)}% ${(crop.y*100).toFixed(2)}%`;
     img.style.objectPosition=pos;img.style.transformOrigin=pos;img.style.transform=crop.zoom>1?`scale(${crop.zoom})`:"";
   }
-  function cropImage(){return $('#stage [data-view="cm"] .creative-img');}
+  function cropImage(){return $(`#stage [data-view="${editView()}"] .creative-img`);}
   function wireCrop(article,factor){
     const slot=article.querySelector(".split-photo,.media-window"),img=article.querySelector(".creative-img");
     if(!slot||!img)return;
     const frameEl=document.createElement("div");frameEl.className="crop-frame";frameEl.setAttribute("aria-hidden","true");slot.append(frameEl);
+    /* In A and C the offer lies over the photo: while cropping, the text lets the pointer through to the photo. */
+    article.classList.add("cropping");
     frameEl.addEventListener("pointerdown",event=>{
       event.preventDefault();frameEl.setPointerCapture(event.pointerId);frameEl.classList.add("dragging");
       const start={x:event.clientX,y:event.clientY,cx:crop.x,cy:crop.y};
@@ -479,11 +582,19 @@
   let cropZoomTimer=0;
   function cropAction(action){
     const r=selected(),d=ui.device,name=M.DEVICES[d].name;
+    if(action==="crop-fix"){
+      /* Content Manager hands the same slide and device to the Design Lab editor. */
+      if(!r)return;
+      ui.mode="lab";ui.labPreset=M.layout(r,d).preset;ui.frameScope="device";
+      if(!["draft","both"].includes(ui.compare))ui.compare="draft";
+      cropAction("crop-start");return;
+    }
     if(action==="crop-start"){
-      if(lab()){toast("Кадрирование выполняется в Content Manager.");return;}
-      const l=r&&M.layout(r,d);
+      const v=r&&viewRecord(r,"draft"),l=v&&M.layout(v,d);
       if(!l||l.format!=="dynamic"||!l.photo){toast("Кадрирование доступно для подачи «Фото + оффер» с выбранным фото.");return;}
-      const state=cropState(r,d),from={start:[.2,.2],end:[.8,.8]}[l.focus]||[.5,.5];
+      if(!lab()){ui.mode="lab";ui.labPreset=M.layout(r,d).preset;}
+      if(!["draft","both"].includes(ui.compare))ui.compare="draft";
+      const state=cropState(v,d),from={start:[.2,.2],end:[.8,.8]}[l.focus]||[.5,.5];
       crop=state.active?{...state.crop}:{x:from[0],y:from[1],zoom:1,src:l.photo};
       cropHint="";render();$('[data-crop-zoom]')?.focus({preventScroll:true});return;
     }
@@ -496,21 +607,21 @@
     if(!crop)return;
     const value={x:+crop.x.toFixed(4),y:+crop.y.toFixed(4),zoom:+crop.zoom.toFixed(3),src:crop.src,version:cropSource(crop.src)};
     if(action==="crop-cancel"){crop=null;cropHint="";render();toast("Кадрирование отменено.");return;}
-    if(action==="crop-apply"){r.overrides[d].crop=value;crop=null;mutation();toast(`Кадр сохранён только для ${name}. Остальные адаптивы не изменились.`);return;}
-    if(action==="crop-common"){
-      r.common.crop=value;crop=null;
-      const own=Object.keys(M.DEVICES).filter(k=>Object.hasOwn(r.overrides[k],"crop")).map(k=>M.DEVICES[k].name);
-      mutation();toast("Общий кадр обновлён."+(own.length?" Свои кадры сохранены: "+own.join(", ")+".":""));return;
+    if(action==="crop-save-device"){crop=null;saveFrameDraft(d,{crop:value},`Черновик сохранён: свой кадр только для ${name}. Остальные адаптивы не изменились. Слайд в Content Manager пока прежний.`);return;}
+    if(action==="crop-save-common"){
+      crop=null;
+      const own=Object.keys(M.DEVICES).filter(k=>Object.hasOwn(viewRecord(r,"draft").overrides[k],"crop")).map(k=>M.DEVICES[k].name);
+      saveFrameDraft("common",{crop:value},"Черновик сохранён: общий кадр."+(own.length?" Свои кадры остаются у: "+own.join(", ")+".":"")+" Слайд в Content Manager пока прежний.");return;
     }
-    if(action==="crop-revert"){delete r.overrides[d].crop;crop=null;mutation();toast(name+" снова показывает общий кадр.");}
   }
   function handleAction(action,value,id){
     const r=selected();
     if(VS&&action.startsWith("vs-")){void VS.handle(action,value);return;}
     if(action.startsWith("crop-")){cropAction(action);return;}
+    if(action.startsWith("frame-")){frameAction(action,value);return;}
     switch(action){
       case "object": if(ui.object!==value){ui.object=value;crop=null;}closeDialog();render();break;
-      case "mode": if(ui.mode!==value){ui.mode=value;ui.compare="draft";if(r)ui.labPreset=M.layout(r,ui.device).preset;}render();break;
+      case "mode": if(ui.mode!==value){ui.mode=value;ui.compare="draft";crop=null;if(r)ui.labPreset=M.layout(r,ui.device).preset;}render();break;
       case "device": crop=null;ui.device=value;ui.width=M.DEVICES[value].width;if(r)ui.labPreset=M.layout(r,value).preset;render();break;
       case "expand": ui.expanded=!ui.expanded;ui.actualSize=false;render();$('[data-action="expand"]').focus({preventScroll:true});break;
       case "zoom": ui.actualSize=!ui.actualSize;refreshStage();break;
@@ -543,7 +654,7 @@
       case "reset-draft": delete data.drafts[M.draftKey(r.id,ui.device,ui.labPreset)];mutation();break;
       case "choose-asset": {const key=selectedLayout().format==="ready"?"ready_"+ui.locale:"photo";closeDialog();changeLayout(key,value);break;}
       case "create": {const record=M.makeRecord(value);record.order=Math.max(0,...data.records.map(x=>x.order))+100;data.records.push(record);ui.subset="all";ui.id=record.id;ui.scope="common";ui.tab="copy";ui.labPreset=record.common.preset;closeDialog();mutation();break;}
-      case "confirm-remove": data.records=data.records.filter(x=>x.id!==r.id);for(const key of Object.keys(data.drafts))if(key.startsWith(r.id+"/"))delete data.drafts[key];if(!M.deckRecords(data,ui.subset).length)ui.subset="all";selectInDeck();closeDialog();mutation();break;
+      case "confirm-remove": data.records=data.records.filter(x=>x.id!==r.id);for(const key of Object.keys(data.drafts))if(key.startsWith(r.id+"/"))delete data.drafts[key];if(data.frameLab)delete data.frameLab.drafts[r.id];if(!M.deckRecords(data,ui.subset).length)ui.subset="all";selectInDeck();closeDialog();mutation();break;
       case "archive-slides": ui.subset="archive";selectInDeck();render();break;
       case "all-slides": ui.subset="all";selectInDeck();render();break;
       case "pure-test": {
@@ -599,6 +710,7 @@
       input.setCustomValidity("");changeEffect(["effect","color"],value,false);return;
     }
     if(area==="layout"){changeLayout(key,value);return;}
+    if(area==="frame"){const target=ui.frameScope==="common"?"common":ui.device;saveFrameDraft(target,{[key]:value},`Черновик сохранён: ${FOCUS_LABEL[value]||value} · ${target==="common"?"общий кадр":"только "+M.DEVICES[target].name}.`);return;}
     if(area==="embedded"){changeLayout(key+"_"+ui.locale,value?selectedLayout()["ready_"+ui.locale]:"");return;}
     if(area==="effect"||area==="stop"){changeEffect(name.split("."),value,live);if(live){
       for(const peer of document.querySelectorAll('[data-bind="effect.'+CSS.escape(key)+'"]'))if(peer!==input)peer.value=value;
@@ -646,8 +758,8 @@
   new ResizeObserver(entries=>{const width=entries[0].contentRect.width;if(width!==lastWidth){lastWidth=width;refreshStage();}}).observe($("#stage"));
   document.fonts.addEventListener("loadingdone",refreshStage);
   document.addEventListener("dblclick",event=>{
-    const img=event.target.closest('#stage [data-view="cm"] .creative-img, #stage [data-view="cm"] .crop-frame');
-    if(img&&!lab()&&!crop)cropAction("crop-start");
+    const img=event.target.closest('#stage [data-view="cm"] .creative-img, #stage [data-view="draft"] .creative-img');
+    if(img&&!crop)cropAction(lab()?"crop-start":"crop-fix");
   });
   document.querySelectorAll("[data-icon]").forEach(el=>el.innerHTML=icon(el.dataset.icon));
   async function boot(){

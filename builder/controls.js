@@ -52,9 +52,9 @@
     const photo=M.layout(r,ui.device).photo,own=Object.keys(M.DEVICES).filter(k=>Object.hasOwn(r.overrides[k],"crop"));
     const common=r.common.crop?.src===photo?"задан вручную":r.common.crop?"сохранён для другого файла":"по фокусу";
     const list=Object.entries(M.DEVICES).map(([k,d])=>`<span>${icon(k,14)} ${d.name}<b>${Object.hasOwn(r.overrides[k],"crop")?"свой":"общий"}</b></span>`).join("");
-    return `<div class="crop-controls">${btn("crop-start","Кадрировать",{cls:"outline",symbol:"expand",title:"Кадрировать фото · также двойной клик по фото"})}
+    return `<div class="crop-controls">${btn("crop-fix","Исправить кадр",{cls:"outline",symbol:"expand",title:"Открыть редактор кадра в Design Lab на этом слайде и адаптиве"})}
       ${Object.hasOwn(r.overrides[ui.device],"crop")?btn("crop-revert-device","Вернуть общий кадр",{cls:"small-link",symbol:"reset"}):""}</div>
-      <p class="micro">Общий кадр: ${common}. Двойной клик по фото тоже открывает кадрирование.</p><div class="inherit-summary">${list}</div>
+      <p class="micro">Общий кадр: ${common}. Кадр правится в Design Lab, где видны упаковка, текст и кнопка: «Исправить кадр» или двойной клик по фото откроет редактор на ${h(M.DEVICES[ui.device].name)}.</p><div class="inherit-summary">${list}</div>
       ${own.length?btn("crop-reset-all","Сбросить индивидуальные кадры ("+own.length+")",{cls:"small-link",symbol:"trash"}):""}`;
   }
   function layoutPanel(data,r,ui){

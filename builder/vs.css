@@ -243,3 +243,26 @@ img.vs-broken { background: #fbe0dc; }
 .vs-tryon-side .form-block { padding-top: 0; }
 .vs-dialog-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 14px; border-top: 1px solid var(--line2); padding-top: 12px; }
 @media (max-width:820px) { .vs-tryon-grid { grid-template-columns: 1fr; } }
+
+/* ---------- banner frame: draft in Design Lab, hand-over to Content Manager ---------- */
+.crop-scope { flex-basis: 100%; display: flex; gap: 6px; align-items: flex-start; font-size: 12px; color: #4c5d50; line-height: 1.4; }
+.crop-scope svg { flex: none; margin-top: 2px; }
+.frame-changes { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; }
+.frame-changes li { display: grid; grid-template-columns: 16px 64px 1fr; gap: 6px; align-items: start; font-size: 12px; color: var(--muted); padding: 5px 8px; border-radius: 7px; background: #f4f6f1; }
+.frame-changes li.changed { background: #fdf0e8; color: #6b3a1a; }
+.frame-changes li b { color: var(--body); font-weight: 600; }
+.frame-changes li strong { font-weight: 600; }
+.frame-status { display: flex; gap: 6px; align-items: flex-start; margin: 10px 0 0; font-size: 12px; line-height: 1.4; padding: 7px 9px; border-radius: 8px; }
+.frame-status svg { flex: none; margin-top: 1px; }
+.frame-status.draft { background: #fff7e8; color: #6b4b10; }
+.frame-status.sent { background: #e9f1e7; color: #24553a; }
+.frame-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.frame-strip { margin-top: 10px; padding: 10px 12px; border: 1px solid #b9cdb9; border-radius: 10px; background: #f3f8f1; display: grid; gap: 8px; }
+.frame-strip-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.frame-strip-head b { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--dark); }
+.frame-strip-head small { font-size: 12px; color: var(--muted); }
+.frame-strip .frame-changes { margin: 0; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); }
+.frame-strip-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.frame-strip-actions .primary { margin-left: auto; }
+.banner.cropping * { pointer-events: none; }
+.banner.cropping .crop-frame { pointer-events: auto; }
