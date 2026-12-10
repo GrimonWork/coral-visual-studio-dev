@@ -167,7 +167,12 @@
     for(const row of comp.rows){y+=92*k;ctx.fillStyle=TEXT;ctx.fillText(row[lang],left,y);ctx.fillText(row.value,col,y);y+=42*k;ctx.fillStyle="#3F200655";ctx.fillRect(left,y,right-left,2*k);}
     ctx.fillStyle=TEXT;ctx.font=`400 ${26*k}px ${SANS}`;
     comp.notes[lang].forEach((n,i)=>ctx.fillText(n,left,size-(150-i*40)*k));
-    return {canvas:c,metrics:{rows:comp.rows.length,dataVersion:D.product.dataVersion}};
+    /* Where the content sits, normalised 0..1, and the type sizes at 1200 px: used by the buyer preview
+       to tell whether a 3:2 window cuts the title or the notes and how large the text is on screen. */
+    const nn=comp.notes[lang].length,rowsBottom=y/size;
+    const content={title:{top:(200-84*.8)/BASE,bottom:(200+84*.25)/BASE},rows:{top:330/BASE,bottom:rowsBottom},
+      notes:nn?{top:(BASE-150-26*.8)/BASE,bottom:(BASE-150+(nn-1)*40+26*.25)/BASE}:null,titleSize:84,bodySize:32,noteSize:nn?26:0};
+    return {canvas:c,metrics:{rows:comp.rows.length,dataVersion:D.product.dataVersion,content}};
   }
 
   async function frame(vs,id,size,locale,options={}){
