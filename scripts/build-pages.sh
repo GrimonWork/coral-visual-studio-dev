@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 # Pages serves this directory under the repository name.
 rm -rf -- dist
 mkdir -p dist/assets dist/fonts
-cp builder/{index.html,studio.css,banner.css,coral-components.css,vs.css,model.js,banner.js,controls.js,review.js,vs-data.js,vs-model.js,vs-render.js,vs-zip.js,vs-studio.js,studio.js} dist/
+cp builder/{index.html,studio.css,banner.css,coral-components.css,vs.css,model.js,banner.js,controls.js,review.js,vs-data.js,vs-model.js,vs-render.js,vs-zip.js,vs-preview.js,vs-studio.js,studio.js} dist/
 cp builder/assets/html-to-image{.js,-LICENSE.txt} builder/assets/manifest.js builder/assets/*.png builder/assets/*.jpg dist/assets/
 cp builder/fonts/SuisseIntl-{Regular,Medium,SemiBold}.otf dist/fonts/
 for script in dist/*.js dist/assets/manifest.js; do
