@@ -620,7 +620,7 @@
   });
   document.addEventListener("input",event=>{
     const el=event.target;
-    if(el.matches('textarea,input[type="text"],input[type="url"],input[type="range"],input[type="color"]')&&el.dataset.bind)bind(el,true);
+    if(el.matches('textarea,input[type="text"],input[type="search"],input[type="url"],input[type="range"],input[type="color"]')&&el.dataset.bind)bind(el,true);
     if(el.dataset.cropZoom!==undefined)setCropZoom(Number(el.value)/100);
   });
   document.addEventListener("change",event=>{
@@ -628,7 +628,7 @@
     if(el.dataset.bind==="hex.color"||el.type==="color"){bind(el,false);return;}
     if(el.id==="upload"){void upload(el.files[0]);return;}
     if(el.dataset.vsUpload!==undefined){void VS.upload(el);return;}
-    if(el.matches('textarea,input[type="text"],input[type="url"],input[type="color"]'))return;
+    if(el.matches('textarea,input[type="text"],input[type="search"],input[type="url"],input[type="color"]'))return;
     if(el.dataset.bind)bind(el,false);
   });
   document.addEventListener("keydown",event=>{
