@@ -7,7 +7,7 @@
   const {icon,btn,select,field,toggle,block}=window.StudioControls,{escape:h}=window.PromoView;
   const $=s=>document.querySelector(s);
   let host=null,jobs=[],renderToken=0,exportState=null,liveTimer=0,cropHint="",hashUsed=false;
-  const cache=new Map(),metricsCache=new Map();
+  const cache=new Map(),metricsCache=new Map(),metricsReady=new Map();
   const vs=()=>host.data.vs, ui=()=>host.ui, st=()=>ui().vs;
   const lab=()=>ui().mode==="lab";
   const locale=()=>ui().locale;
@@ -65,7 +65,7 @@
     const key=fkey(id,1200,loc,"metrics");
     if(!metricsCache.has(key)){
       if(metricsCache.size>120)metricsCache.delete(metricsCache.keys().next().value);
-      metricsCache.set(key,R.frame(src(),id,1200,loc).then(r=>r.metrics));
+      metricsCache.set(key,R.frame(src(),id,1200,loc).then(r=>{metricsReady.set(key,r.metrics);if(metricsReady.size>240)metricsReady.delete(metricsReady.keys().next().value);return r.metrics;}));
     }
     return metricsCache.get(key);
   }
@@ -128,8 +128,12 @@
     pic:(id,size,cls)=>framePic(id,size,cls),
     flush:el=>{const list=jobs;jobs=[];runJobs(el,list);},
     metrics:id=>metrics(id),
+    /* Resolved metrics without waiting: every render awaits allChecks() first, so they are there. */
+    metricsNow:id=>metricsReady.get(fkey(id,1200,locale(),"metrics"))||null,
+    siteCrop:id=>vs().siteCrops?.[id]||null,
     file:(id,i)=>`${String(i+1).padStart(2,"0")}_${V.frameDef(id).role}_2200_${locale()}.webp`,
-    product:()=>({name:D.product.name[locale()]||D.product.name.ru,alt:locale()==="ru"?D.product.name.de:"",sku:D.product.sku,pack:D.product.pack[locale()]||D.product.pack.ru}),
+    product:()=>({name:D.product.name[locale()]||D.product.name.ru,alt:locale()==="ru"?D.product.name.de:"",sku:D.product.sku,pack:D.product.pack[locale()]||D.product.pack.ru,
+      path:D.product.catalogPath[locale()]||D.product.catalogPath.ru,pathConfirmed:!!D.product.catalogPath.confirmed}),
     async download(id,i){
       try{const r=await R.frame(src(),id,D.placements["pdp-gallery"].export.web.size,locale()),b=await blobOf(r.canvas,"image/webp",st().quality/100);
         const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=pvCtx.file(id,i);document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);}
@@ -137,6 +141,22 @@
     }
   };
   const auditBlock=()=>block("Проверка по окнам",`<div class="pv-audit" data-pv-audit><p class="micro">Считаю видимую часть товара и размер текста…</p></div>`);
+  /* Site framing of the cover: the first frame of the series in the 3:2 windows of the site. */
+  const COVER_MODES={center:"По центру квадрата",auto:"Подобрать по товару",manual:"Вручную"};
+  function coverBlock(edit){
+    const id=order()[0],def=V.frameDef(id),c=vs().siteCrops?.[id]||{mode:"center"},m=pvCtx.metricsNow(id),p=m?.product;
+    const win=(w,h,crop)=>P.windowOf(w,h,"cover",crop);
+    const before=p?P.productFit(p,win(708,472,null)):null,crop=P.cropOf(pvCtx,id),after=p&&crop?P.productFit(p,win(708,472,crop)):null;
+    const fmt=f=>`товар ${f.share>=.985?"виден целиком":"обрезан, видно "+Math.round(f.share*100)+"%"} · высота ${Math.round(f.height)} px · сверху ${Math.max(0,Math.round(f.above))} px · снизу ${Math.round(f.below)} px`;
+    const why=p?`Кадр квадратный. Товар занимает ${Math.round(p.y*100)}–${Math.round((p.y+p.height)*100)}% высоты${def.method==="template"?": широкий блок упаковок ограничен боковыми полями шаблона и стоит на опорной линии у нижнего края":""}. Окно 708 × 472 без своего кадра показывает 17–83% высоты квадрата.`:"Нет границ товара: подобрать кадр автоматически нельзя.";
+    const manual=c.mode==="manual"?{zoom:Math.round((c.zoom||1)*100),pos:Math.round(c.pos??50)}:null;
+    const modes=`<div class="segment fill" role="group" aria-label="Кадр обложки">${Object.entries(COVER_MODES).map(([k,v])=>btn("vs-cover-mode",v,{value:k,pressed:c.mode===k,disabled:!edit||(k!=="center"&&!p)})).join("")}</div>`;
+    return block("Обложка сайта · кадр 3:2",`<p class="micro"><b>${h(String(1).padStart(2,"0"))} ${h(def.title)}.</b> ${h(why)}</p>
+      ${modes}
+      ${manual&&edit?rangeInput("Масштаб","vs.cover.zoom",manual.zoom,100,160,"%")+rangeInput("По вертикали","vs.cover.pos",manual.pos,0,100,"%"):""}
+      <ul class="vs-keeps pv-cover-fit">${before?`<li><b>По центру квадрата</b><small>${h(fmt(before))}</small></li>`:""}${after?`<li><b>${h(COVER_MODES[c.mode])}</b><small>${h(fmt(after))}</small></li>`:""}</ul>
+      <p class="micro">Действует только в окнах 3:2 сайта: обложка Desktop и Tablet 1024, слайд карусели Tablet 834 и Mobile. Квадратные плитки, раскрытый просмотр, приложение, сам кадр, его согласования и комплект экспорта не меняются.${edit?"":" Кадр задаёт дизайнер в Design Lab."}</p>`);
+  }
 
   /* ================= CATALOG ================= */
   const neighborSettings=id=>src().catalog.neighbors[id]||{zoom:1};
@@ -364,7 +384,7 @@
     const rows=order().map(id=>{const s=V.frameState(vs(),id,locale()),err=(checks[id]||[]).filter(c=>c.level==="error").length,value=["frame:"+id,"visual",V.visualHash(vs(),id),""].join("|");
       return `<li><span><b>${h(frameTitle(id))}</b><small>${chip(s.visual.status,"Композиция: ")}${err?` <em class="vs-err">ошибок ${err}</em>`:""}</small></span>${s.visual.status==="approved"?`<span class="micro">✓</span>`:err?btn("vs-goto","К ошибкам",{value:id,cls:"small-link"}):btn("vs-approve","Принять композицию",{value,cls:"outline"})}</li>`;}).join("");
     return `<div class="panel-head inspector-head"><div class="head-label">${icon("check",19)}<h2>Проверка дизайнера</h2></div>${reasons.length?`<span class="vs-chip st-changes">Осталось: ${reasons.length}</span>`:chip("approved")}</div><div class="inspector-body">
-      ${auditBlock()}
+      ${coverBlock(true)}${auditBlock()}
       ${block("Композиция кадров",`<ul class="vs-accept">${rows}</ul><p class="micro">Дизайнер (демо) принимает композицию конкретной версии кадра. После смены фона или упаковки кадр снова ждёт решения.</p>`)}
       ${reasons.length?block("До передачи",`<ul class="vs-reasons">${reasons.map(x=>`<li>${btn("vs-goto",h(x.text),{value:x.frame,cls:"small-link"})}</li>`).join("")}</ul>`):""}
       ${rm.length?block("Замечания",rm.map(remarkHTML).join("")):""}
@@ -448,7 +468,7 @@
     const files=ex?.results?`<table class="vs-files"><thead><tr><th>Файл</th><th>Размер</th><th>Вес</th></tr></thead><tbody>${ex.results.map(f=>`<tr class="${f.over?"over":""}"><td>${h(f.name)}</td><td>${f.width}×${f.height}</td><td>${kb(f.bytes)}${f.over?" &gt; 400":""}</td></tr>`).join("")}</tbody></table>${ex.warnings.length?`<ul class="vs-warn">${ex.warnings.map(w=>`<li>${h(w)}</li>`).join("")}</ul>`:""}`:"";
     const set=r.set;
     return `<div class="panel-head inspector-head"><div class="head-label">${icon("stack",19)}<h2>Готовность серии</h2></div>${r.ready?chip("approved"):`<span class="vs-chip st-changes">Блокировок: ${r.reasons.length}</span>`}</div><div class="inspector-body">
-      ${st().view==="buyer"?auditBlock():""}
+      ${st().view==="buyer"?coverBlock(false)+auditBlock():""}
       ${block("Статусы · "+locale().toUpperCase(),`<table class="vs-status"><thead><tr><th>Кадр</th><th>Визуал</th><th>Текст</th><th>Ошибки</th></tr></thead><tbody>${rows}</tbody></table>`)}
       ${block("Комплект и порядок",`<p class="micro">Порядок кадров и полнота серии. Решения по содержанию кадров при перестановке сохраняются.</p>`+decisionBox("series:"+src().series.id,"set",V.seriesHash(src()),"",set,"Сформировать комплект",r.reasons.some(x=>x.frame)?"Комплект формируется, когда согласованы все обязательные кадры":""))}
       ${block("Финальная выгрузка",`<p class="micro">Мастер PNG 2000 × 2000 · веб ${web.size} × ${web.size} WebP · лимит 400 КБ на файл. Профиль пилота, согласовать с каталогом.</p>
@@ -837,6 +857,10 @@
       case "vs-neighbor-reset":delete vs().catalog.neighbors[s.card];mutate();return true;
       case "vs-screen":s.screen=value;render();return true;
       case "vs-view":s.view=value;render();return true;
+      case "vs-cover-mode":{const id=order()[0],crops=vs().siteCrops??={},prev=crops[id]?.mode||"center";if(prev===value)return true;
+        if(value==="manual"){const c=P.cropOf(pvCtx,id)||{w:1,y:1/6},hh=c.w*2/3;crops[id]={mode:"manual",zoom:Math.round(100/c.w)/100,pos:hh<1?Math.round(c.y/(1-hh)*100):50};}
+        else crops[id]={mode:value};
+        V.log(vs(),`Обложка сайта · «${V.frameDef(id).title}»: ${COVER_MODES[prev]} → ${COVER_MODES[value]}`);host.mark();render();return true;}
       case "vs-frame":s.frame=value;s.screen="frame";s.step="editor";s.after=null;if(s.tab==="variants"&&value==="fr-facts")s.tab="task";render();window.scrollTo({top:0,behavior:"smooth"});return true;
       case "vs-goto":s.frame=value;s.screen="frame";s.step="editor";s.tab="checks";render();return true;
       case "vs-step":s.step=value;s.after=null;if(value!=="variants")s.pick=null;render();window.scrollTo({top:0,behavior:"smooth"});return true;
@@ -912,6 +936,9 @@
       case "pickTarget":picker.target=value;picker.joint=false;drawPicker();return;
       case "pickJoint":picker.joint=!!value;drawPicker();return;
       case "pickPresets":picker.presets=value;drawPicker();return;
+      case "cover":{const id=order()[0],c=vs().siteCrops?.[id];if(!c||c.mode!=="manual")return;
+        if(path[1]==="zoom")c.zoom=clamp(n,100,160)/100;if(path[1]==="pos")c.pos=clamp(n,0,100);if(out)out.textContent=value+"%";
+        host.mark();if(live)schedulePreview();else render();return;}
       case "q":{s.q=value;const q=value.trim().toLowerCase();let shown=0;
         for(const b of document.querySelectorAll(".vs-prod")){const ok=!q||b.dataset.search.includes(q);b.hidden=!ok;if(ok)shown++;}
         const empty=document.querySelector(".vs-prods-empty");if(empty)empty.hidden=shown>0;return;}
@@ -978,5 +1005,12 @@
     }catch(e){host.toast(e.message||"Не удалось прочитать файл.");}
   }
 
-  window.VS={state:()=>({data:host.data,ui:host.ui}),attach,ensureUI,migrate:data=>V.migrate(data),hydrate:data=>V.hydrate(data),render,handle,bind,upload,headingHTML,scenePicker,applyScene,bannerNotes,regionsFor};
+  /* For acceptance checks: how the product of the first frame sits in the site cover windows. */
+  function coverFit(){
+    const id=order()[0],m=pvCtx.metricsNow(id),p=m?.product;if(!p)return null;
+    const crop=P.cropOf(pvCtx,id),fit=(w,h,c)=>P.productFit(p,P.windowOf(w,h,"cover",c));
+    return {frame:id,mode:vs().siteCrops?.[id]?.mode||"center",crop,
+      before:{desktop:fit(708,472,null),tablet:fit(500,333,null)},after:{desktop:fit(708,472,crop),tablet:fit(500,333,crop),mobile:fit(390,260,crop)}};
+  }
+  window.VS={state:()=>({data:host.data,ui:host.ui}),coverFit,attach,ensureUI,migrate:data=>V.migrate(data),hydrate:data=>V.hydrate(data),render,handle,bind,upload,headingHTML,scenePicker,applyScene,bannerNotes,regionsFor};
 })();
